@@ -6,6 +6,7 @@ const app            = require('./app')
 const socketManager  = require('./socket/index')
 const alertsService  = require('./modules/notifications/services/alerts.service')
 const registrationService = require('./modules/auth/services/registration.service')
+const pushReminders  = require('./modules/push/services/push-reminders.service')
 
 // Crear servidor HTTP a partir de la app Express
 // Socket.IO necesita el httpServer, no la app directamente
@@ -27,4 +28,7 @@ httpServer.listen(server.port, () => {
 
   // Borra cada 6 horas las cuentas de ciudadano que no se confirmaron en 7 días
   registrationService.startCleanup()
+
+  // Recordatorio push "Ya podés sacar los residuos" (si hay claves VAPID)
+  pushReminders.startScheduler()
 })

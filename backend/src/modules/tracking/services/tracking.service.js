@@ -9,6 +9,7 @@ const notifService    = require('../../notifications/services/notifications.serv
 const settingsService = require('../../settings/services/settings.service')
 const userModel       = require('../../users/models/user.model')
 const auditService    = require('../../audit/services/audit.service')
+const pushEvents      = require('../../push/services/push-events.service')
 const { haversineDistance } = require('../../../shared/utils/geo')
 const { EXECUTION_STATUS }  = require('../../../shared/utils/constants')
 const { ROLES }             = require('../../../shared/utils/roles')
@@ -196,6 +197,10 @@ const startExecution = async (executionId, conductorId) => {
   // Notificar a municipal y empresa en tiempo real
   socketService.emitExecutionStatus(executionId, execution.company_id, EXECUTION_STATUS.IN_PROGRESS)
 
+  // Aviso público "el camión se acerca" al primer barrio del recorrido.
+  // Sin await: el conductor no tiene que esperar a que salgan los avisos
+  pushEvents.onExecutionStarted(executionId)
+
   return trackingModel.findExecutionById(executionId)
 }
 
@@ -290,6 +295,10 @@ const recordGpsPoint = async (data, conductorId) => {
     timestamp:    new Date()
   })
 
+  // Posición para el mapa público de los barrios del recorrido (sin
+  // conductor ni velocidad). Sin await: no demora la respuesta al conductor
+  pushEvents.onGpsPoint(execution_id, { latitude, longitude, timestamp: new Date() })
+
   // Evaluar proximidad a zonas para confirmación automática
   await evaluateZoneProximity(execution_id, conductorId, latitude, longitude)
 
@@ -350,6 +359,9 @@ const evaluateZoneProximity = async (executionId, conductorId, lat, lng) => {
             method:       'auto'
           })
 
+          // "Ya pasó" a este barrio y "se acerca" al siguiente
+          pushEvents.onZoneVisited(executionId, zone.id)
+
           // Recalcular el porcentaje de completitud
           const visits = await trackingModel.findZoneVisits(executionId)
           if (execution.zones_total) {
@@ -399,6 +411,9 @@ const confirmZoneManually = async (executionId, zoneId, conductorId, notes = nul
     method:       'manual',
     notes
   })
+
+  // "Ya pasó" a este barrio y "se acerca" al siguiente
+  pushEvents.onZoneVisited(executionId, Number(zoneId))
 
   // La confirmación manual reemplaza la del GPS: queda auditada para
   // que el municipio pueda revisar si se usa de más

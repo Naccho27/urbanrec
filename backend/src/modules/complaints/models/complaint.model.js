@@ -1,6 +1,7 @@
 'use strict'
 
-const pool = require('../../../config/db')
+const pool          = require('../../../config/db')
+const scheduleModel = require('../../schedules/models/schedule.model')
 
 // Columnas que se devuelven siempre. El nombre y email del vecino solo
 // los ve el municipio (el vecino ve sus propios reclamos).
@@ -171,31 +172,9 @@ const stats = async ({ from, to } = {}) => {
 // Lo que hace defendible un reclamo: el municipio ve, junto al reclamo,
 // qué había programado ese día en el barrio y qué registró el GPS.
 
-// Cronogramas vigentes en una fecha que cubren el barrio. Los días de
-// la semana se filtran en el service (week_days es un array JSON).
-const findSchedulesForZone = async (zoneId, date) => {
-  const [rows] = await pool.execute(
-    `SELECT DISTINCT
-       s.id, s.collection_route_id, s.shift, s.week_days,
-       s.start_time, s.end_time,
-       cr.name  AS route_name,
-       wt.name  AS waste_type
-     FROM route_zones rz
-     INNER JOIN collection_routes cr ON cr.id = rz.collection_route_id
-     INNER JOIN schedules s          ON s.collection_route_id = cr.id
-                                    AND s.is_active = TRUE
-                                    AND s.valid_from <= ?
-                                    AND (s.valid_until IS NULL OR s.valid_until >= ?)
-     LEFT JOIN waste_types wt        ON wt.id = cr.waste_type_id
-     WHERE rz.zone_id = ?
-     ORDER BY s.start_time`,
-    [date, date, zoneId]
-  )
-  return rows.map(r => ({
-    ...r,
-    week_days: typeof r.week_days === 'string' ? JSON.parse(r.week_days) : r.week_days
-  }))
-}
+// Cronogramas vigentes en una fecha que cubren el barrio (la consulta
+// vive en schedule.model porque también la usa el seguimiento público)
+const findSchedulesForZone = (zoneId, date) => scheduleModel.findValidForZone(zoneId, date)
 
 // Ejecuciones de esos cronogramas en esas fechas, con la visita al
 // barrio si el GPS (o el conductor a mano) la registró

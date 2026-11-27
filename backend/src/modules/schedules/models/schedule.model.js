@@ -246,9 +246,39 @@ const findPublicByZone = async (zoneId) => {
   }
 }
 
+// Cronogramas vigentes en una fecha que cubren un barrio, con el nombre
+// del recorrido y el tipo de residuo. Los días de la semana se filtran
+// después (week_days es un array JSON): lo usan los reclamos y el
+// seguimiento público para saber qué servicio correspondía ese día.
+const findValidForZone = async (zoneId, date) => {
+  const [rows] = await pool.execute(
+    `SELECT DISTINCT
+       s.id, s.collection_route_id, s.shift, s.week_days,
+       s.start_time, s.end_time,
+       cr.name  AS route_name,
+       wt.name  AS waste_type
+     FROM route_zones rz
+     INNER JOIN collection_routes cr ON cr.id = rz.collection_route_id
+                                    AND cr.is_active = TRUE
+     INNER JOIN schedules s          ON s.collection_route_id = cr.id
+                                    AND s.is_active = TRUE
+                                    AND s.valid_from <= ?
+                                    AND (s.valid_until IS NULL OR s.valid_until >= ?)
+     LEFT JOIN waste_types wt        ON wt.id = cr.waste_type_id
+     WHERE rz.zone_id = ?
+     ORDER BY s.start_time`,
+    [date, date, zoneId]
+  )
+  return rows.map(r => ({
+    ...r,
+    week_days: typeof r.week_days === 'string' ? JSON.parse(r.week_days) : r.week_days
+  }))
+}
+
 module.exports = {
   findAll,
   findPublicByZone,
+  findValidForZone,
   findById,
   findActiveForDate,
   create,

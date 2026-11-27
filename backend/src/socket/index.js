@@ -61,6 +61,10 @@ const deny = (socket, room) => {
   logger.warn(`Socket ${socket.id} sin acceso a ${room} (user ${socket.data.user?.id ?? 'visitante'})`)
 }
 
+// Barrios que puede seguir a la vez una conexión (el suyo y alguno más,
+// por ejemplo el del trabajo o el de un familiar)
+const MAX_ZONE_ROOMS = 3
+
 let io
 
 const init = (httpServer) => {
@@ -135,6 +139,25 @@ const init = (httpServer) => {
       if (!isSupervisor && !isOwnCompany) return deny(socket, `company:${companyId}`)
       socket.join(`company:${companyId}`)
       logger.info(`Socket ${socket.id} unido a room company:${companyId}`)
+    })
+
+    // Sala pública de un barrio — cualquiera, con o sin cuenta.
+    // Recibe la posición del camión (sin datos del conductor), "el camión
+    // se acerca", "ya pasó" y los avisos de servicio de ese barrio.
+    // Tope de salas por conexión para que nadie se suscriba a toda la
+    // ciudad y reconstruya los recorridos completos.
+    socket.on('join:zone', (zoneId) => {
+      const id = Number(zoneId)
+      if (!Number.isInteger(id) || id < 1) return deny(socket, `zone:${zoneId}`)
+      const joined = [...socket.rooms].filter(r => r.startsWith('zone:'))
+      if (!joined.includes(`zone:${id}`) && joined.length >= MAX_ZONE_ROOMS) {
+        return deny(socket, `zone:${id}`)
+      }
+      socket.join(`zone:${id}`)
+    })
+
+    socket.on('leave:zone', (zoneId) => {
+      socket.leave(`zone:${Number(zoneId)}`)
     })
 
     socket.on('disconnect', () => {

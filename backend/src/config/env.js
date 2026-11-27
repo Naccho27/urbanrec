@@ -48,7 +48,13 @@ module.exports = {
   },
   ai: {
     serviceUrl: process.env.AI_SERVICE_URL || 'http://localhost:8000'
+  },
+  // Claves VAPID para las notificaciones push. Son opcionales: sin ellas
+  // el servidor arranca igual y los avisos push quedan desactivados.
+  // Se generan una sola vez con: npm run vapid
+  push: {
+    publicKey:  process.env.VAPID_PUBLIC_KEY  || null,
+    privateKey: process.env.VAPID_PRIVATE_KEY || null,
+    subject:    process.env.VAPID_SUBJECT     || null
   }
-
-  
 }

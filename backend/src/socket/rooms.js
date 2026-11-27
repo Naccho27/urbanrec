@@ -22,6 +22,11 @@ const emitToExecution = (executionId, event, data) => {
   getIO().to(`execution:${executionId}`).emit(event, data)
 }
 
+// Emite a quienes siguen un barrio (sala pública, sin login)
+const emitToZone = (zoneId, event, data) => {
+  getIO().to(`zone:${zoneId}`).emit(event, data)
+}
+
 // Emite a todos los conectados (ciudadanos incluidos)
 const emitToAll = (event, data) => {
   getIO().emit(event, data)
@@ -32,5 +37,6 @@ module.exports = {
   emitToMunicipal,
   emitToCompany,
   emitToExecution,
+  emitToZone,
   emitToAll
 }

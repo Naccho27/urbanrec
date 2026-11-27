@@ -26,7 +26,10 @@ const {
   COMPLAINT_STATUS: ST,
   NOTIFICATION_TYPES
 } = require('../../../shared/utils/constants')
-const { DAY_NAMES, SHIFT_NAMES, daysLabel, hhmm, isoDay, ymd } = require('../../../shared/utils/schedule-format')
+const {
+  DAY_NAMES, SHIFT_NAMES, daysLabel, hhmm, isoDay, ymd,
+  parseYmd, addDays, serviceStart, scheduledServices
+} = require('../../../shared/utils/schedule-format')
 
 // Un reclamo puede referirse a hoy o a los últimos días: más atrás ya no
 // se puede verificar bien y deja de ser útil para corregir el servicio
@@ -72,18 +75,6 @@ const httpError = (message, statusCode, extra = {}) =>
 // JSON se correrían de día por la zona horaria. Se mandan como texto.
 const toYmd = (value) => (value instanceof Date ? ymd(value) : value)
 
-// "2026-11-24" → Date local (sin corrimiento por zona horaria)
-const parseYmd = (text) => {
-  const [y, m, d] = text.split('-').map(Number)
-  return new Date(y, m - 1, d)
-}
-
-const addDays = (text, days) => {
-  const date = parseYmd(text)
-  date.setDate(date.getDate() + days)
-  return ymd(date)
-}
-
 // "2026-11-25" → "miércoles 25/11", para los avisos
 const dayLabel = (text) => {
   const date = parseYmd(text)
@@ -104,26 +95,6 @@ const format = (c) => ({
 const forCitizen = (c) => {
   const { user_id, reviewed_by, reviewed_by_name, citizen_name, citizen_email, ...rest } = format(c)
   return rest
-}
-
-// ── Cronograma del barrio en una fecha ──────────────────
-// Devuelve los servicios que correspondían ese día. El turno noche del
-// día anterior también cuenta: el camión que sale el lunes a las 22 h
-// puede pasar por el barrio pasada la medianoche, ya martes.
-const scheduledServices = (schedules, date) => {
-  const day      = isoDay(parseYmd(date))
-  const previous = isoDay(parseYmd(addDays(date, -1)))
-
-  const services = []
-  for (const s of schedules) {
-    if (s.week_days.includes(day)) {
-      services.push({ ...s, service_date: date })
-    }
-    if (s.shift === 'night' && s.week_days.includes(previous)) {
-      services.push({ ...s, service_date: addDays(date, -1) })
-    }
-  }
-  return services
 }
 
 // ── Crear (vecino) ───────────────────────────────────────
@@ -291,9 +262,7 @@ const buildServiceCheck = async (zoneId, date) => {
   const now = new Date()
   const checked = services.map(s => {
     const own   = executions.filter(e => e.schedule_id === s.id && e.execution_date === s.service_date)
-    const start = parseYmd(s.service_date)
-    const [h, m] = hhmm(s.start_time).split(':').map(Number)
-    start.setHours(h, m, 0, 0)
+    const start = serviceStart(s.service_date, s.start_time)
     return {
       ...s,
       not_due_yet: !own.length && start > now,

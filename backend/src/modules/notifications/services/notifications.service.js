@@ -172,44 +172,55 @@ const broadcastServiceAlert = async ({ zone_id, title, body, sentByUserId }) => 
   try {
     // Guardar el aviso en DB como notificación del sistema
     // user_id = null porque es para todos los ciudadanos, no uno específico
-    await pool.execute(
+    const [result] = await pool.execute(
       `INSERT INTO notifications
         (user_id, type, title, body, channel, entity, entity_id)
        VALUES (NULL, ?, ?, ?, 'in_app', 'zone', ?)`,
       [NOTIFICATION_TYPES.SERVICE_ALERT, title, body, zone_id || null]
     )
 
-    // Emitir en tiempo real a todos los conectados
-    // Los ciudadanos se suscriben al evento 'alert:service' en el frontend
+    // Emitir en tiempo real. Antes las dos ramas usaban emitToAll, así
+    // que un aviso de un barrio les llegaba a todos los conectados.
+    // Ahora el aviso de un barrio va solo a su sala pública (zone:<id>)
+    // y el aviso general, a todos.
     const rooms = require('../../../socket/rooms')
+    const payload = { id: result.insertId, zone_id: zone_id || null, title, body, timestamp: new Date() }
 
     if (zone_id) {
-      // Si hay zona específica, emitir solo a esa zona
-      rooms.emitToAll('alert:service', {
-        zone_id,
-        title,
-        body,
-        timestamp: new Date()
-      })
+      rooms.emitToZone(zone_id, 'alert:service', payload)
     } else {
-      // Sin zona = alerta global para toda la ciudad
-      rooms.emitToAll('alert:service', {
-        zone_id:   null,
-        title,
-        body,
-        timestamp: new Date()
-      })
+      rooms.emitToAll('alert:service', payload)
     }
 
-    // Nota: acá no tenemos req.user directamente, así que pasamos el userId
-await auditService.record({
-  requestingUser: { id: sentByUserId, role: 'municipal', company_id: null },
-  action:    auditService.ACTIONS.BROADCAST_ALERT,
-  entity:    auditService.ENTITIES.NOTIFICATION,
-  new_values: { title, body, zone_id }
-})
+    // Push a los vecinos suscriptos del barrio (o de toda la ciudad).
+    // require diferido: push.service carga el registro de ciudadanos, que
+    // a su vez usa este módulo de notificaciones
+    const pushService = require('../../push/services/push.service')
+    const { ymd }     = require('../../../shared/utils/schedule-format')
+    const push = await pushService.dispatch({
+      kind:         'service_alert',
+      ref_id:       result.insertId,
+      zone_id:      zone_id || null,
+      service_date: ymd(new Date()),
+      ttl:          24 * 60 * 60,
+      payload:      { title, body, tag: `alert-${result.insertId}`, url: zone_id ? `/?barrio=${zone_id}` : '/' }
+    })
 
-    return { sent: true }
+    // Nota: acá no tenemos req.user directamente, así que pasamos el userId
+    await auditService.record({
+      requestingUser: { id: sentByUserId, role: 'municipal', company_id: null },
+      action:     auditService.ACTIONS.BROADCAST_ALERT,
+      entity:     auditService.ENTITIES.NOTIFICATION,
+      entity_id:  result.insertId,
+      new_values: { title, body, zone_id }
+    })
+
+    return {
+      id:            result.insertId,
+      zone_id:       zone_id || null,
+      push_enabled:  pushService.isEnabled(),
+      push_delivered: push ? push.delivered : 0
+    }
   } catch (err) {
     const logger = require('../../../shared/utils/logger')
     logger.error(`broadcastServiceAlert error: ${err.message}`)

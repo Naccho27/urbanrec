@@ -16,6 +16,7 @@ router.use('/notifications',     require('../modules/notifications/routes/notifi
 router.use('/tracking',          require('../modules/tracking/routes/tracking.routes'))
 router.use('/incidents',         require('../modules/incidents/routes/incidents.routes'))
 router.use('/complaints',        require('../modules/complaints/routes/complaints.routes'))
+router.use('/push',              require('../modules/push/routes/push.routes'))
 router.use('/analytics',         require('../modules/analytics/routes/analytics.routes'))
 router.use('/audit',             require('../modules/audit/routes/audit.routes'))
 router.use('/settings',          require('../modules/settings/routes/settings.routes'))
@@ -28,5 +29,7 @@ router.use('/export',            require('../modules/analytics/routes/export.rou
 router.use('/public',            publicLimiter)
 router.use('/public/alerts',     require('./public/alerts.routes'))
 router.use('/public/schedules',  require('./public/schedules.routes'))
+router.use('/public/push',       require('./public/push.routes'))
+router.use('/public/tracking',   require('./public/tracking.routes'))
 
 module.exports = router
