@@ -91,6 +91,15 @@ const deleteAccount = async (requestingUser, { password, ip, userAgent }) => {
   // Enlaces pendientes: ya no sirven
   await pool.execute('DELETE FROM password_resets WHERE user_id = ?', [id])
   await pool.execute('DELETE FROM email_verifications WHERE user_id = ?', [id])
+  // Reclamos: se conservan para las estadísticas del servicio (barrio,
+  // tipo, fecha, estado y respuesta), pero se borra lo que escribió o
+  // marcó el vecino, porque podría identificarlo (texto libre, ubicación)
+  await pool.execute(
+    `UPDATE complaints
+     SET description = NULL, location_reference = NULL, latitude = NULL, longitude = NULL
+     WHERE user_id = ?`,
+    [id]
+  )
   await cache.del(`activity:${id}`)
 
   // En la auditoría queda el hecho, sin los datos borrados

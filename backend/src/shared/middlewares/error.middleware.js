@@ -25,6 +25,10 @@ const errorHandler = (err, req, res, next) => {
   const response = {
     ok:      false,
     message,
+    // Datos extra que el service eligió mostrar (ej: el número del reclamo
+    // que ya existe en un 409). Solo en errores del cliente (4xx): un 500
+    // nunca devuelve detalles internos.
+    ...(status < 500 && err.data && { data: err.data }),
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
   }
 

@@ -51,7 +51,26 @@ const NOTIFICATION_TYPES = Object.freeze({
   ROUTE_NOT_STARTED:  'route_not_started',  // pasó la hora de inicio + tolerancia sin arrancar
   ROUTE_INCOMPLETE:   'route_incomplete',   // finalizó sin recolectar todos los barrios
   SYNC_PENDING:       'sync_pending',
-  SERVICE_ALERT:      'service_alert'    // ← aviso público del municipio a ciudadanos
+  SERVICE_ALERT:      'service_alert',   // ← aviso público del municipio a ciudadanos
+  COMPLAINT_UPDATED:  'complaint_updated',  // al vecino: su reclamo cambió de estado
+  COMPLAINTS_CLUSTER: 'complaints_cluster'  // al municipio: varios vecinos reclaman lo mismo
+})
+
+// Reclamos de los vecinos (los gestiona solo el municipio)
+const COMPLAINT_CATEGORIES = Object.freeze({
+  NO_PICKUP:    'no_pickup',     // no pasó el camión
+  WASTE_LEFT:   'waste_left',    // quedaron residuos sin levantar
+  ILLEGAL_DUMP: 'illegal_dump',  // microbasural
+  BULKY_WASTE:  'bulky_waste',   // voluminosos o poda sin retirar
+  APP_ISSUE:    'app_issue',     // problema con la app
+  OTHER:        'other'
+})
+
+const COMPLAINT_STATUS = Object.freeze({
+  RECEIVED:  'received',
+  REVIEWING: 'reviewing',
+  RESOLVED:  'resolved',
+  REJECTED:  'rejected'
 })
 
 const VISIT_METHOD = Object.freeze({
@@ -78,6 +97,8 @@ module.exports = {
   NOTIFICATION_CHANNELS,
   NOTIFICATION_TYPES,
   VISIT_METHOD,
+  COMPLAINT_CATEGORIES,
+  COMPLAINT_STATUS,
   AI_SUGGESTION_TYPES,
   AI_SUGGESTION_STATUS
 }

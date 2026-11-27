@@ -26,6 +26,8 @@ const ACTIONS = Object.freeze({
   APPROVE_AI:       'APPROVE_AI',
   REJECT_AI:        'REJECT_AI',
   RESOLVE_INCIDENT: 'RESOLVE_INCIDENT',
+  COMPLAINT_CREATED: 'COMPLAINT_CREATED',                 // un vecino hizo un reclamo
+  COMPLAINT_STATUS:  'COMPLAINT_STATUS',                  // el municipio cambió el estado de un reclamo
   BROADCAST_ALERT:  'BROADCAST_ALERT',
   SETTINGS_CHANGED: 'SETTINGS_CHANGED',
   EXPORT:           'EXPORT'
@@ -41,6 +43,7 @@ const ENTITIES = Object.freeze({
   WASTE_TYPE:       'waste_type',
   EXECUTION:        'route_execution',
   INCIDENT:         'incident',
+  COMPLAINT:        'complaint',
   AI_SUGGESTION:    'ai_suggestion',
   SETTINGS:         'system_settings',
   NOTIFICATION:     'notification'

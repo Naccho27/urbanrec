@@ -15,6 +15,7 @@ router.use('/schedules',         require('../modules/schedules/routes/schedules.
 router.use('/notifications',     require('../modules/notifications/routes/notifications.routes'))
 router.use('/tracking',          require('../modules/tracking/routes/tracking.routes'))
 router.use('/incidents',         require('../modules/incidents/routes/incidents.routes'))
+router.use('/complaints',        require('../modules/complaints/routes/complaints.routes'))
 router.use('/analytics',         require('../modules/analytics/routes/analytics.routes'))
 router.use('/audit',             require('../modules/audit/routes/audit.routes'))
 router.use('/settings',          require('../modules/settings/routes/settings.routes'))
