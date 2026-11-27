@@ -18,7 +18,10 @@ const {
   refreshTokenRules,
   forgotPasswordRules,
   resetPasswordRules,
-  changePasswordRules
+  changePasswordRules,
+  registerRules,
+  verifyEmailRules,
+  resendVerificationRules
 } = require('../validators/auth.validator')
 
 const router = Router()
@@ -63,6 +66,37 @@ router.post('/2fa/initial-enable',
   ],
   validate,
   asyncWrapper(authController.initialEnableTOTP)
+)
+
+// POST /api/v1/auth/register  (cuenta de ciudadano)
+// Es el único registro abierto al público: el personal lo crea el admin
+router.post('/register',
+  authLimiter,
+  registerRules,
+  validate,
+  asyncWrapper(authController.register)
+)
+
+// POST /api/v1/auth/verify-email  (enlace del mail de confirmación)
+router.post('/verify-email',
+  authLimiter,
+  verifyEmailRules,
+  validate,
+  asyncWrapper(authController.verifyEmail)
+)
+
+// POST /api/v1/auth/resend-verification
+router.post('/resend-verification',
+  authLimiter,
+  resendVerificationRules,
+  validate,
+  asyncWrapper(authController.resendVerification)
+)
+
+// GET /api/v1/auth/me  (quién es el usuario logueado)
+router.get('/me',
+  verifyJWT,
+  asyncWrapper(authController.me)
 )
 
 // POST /api/v1/auth/forgot-password  (pide el enlace por email)

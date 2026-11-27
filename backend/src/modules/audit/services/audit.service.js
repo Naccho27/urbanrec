@@ -18,6 +18,9 @@ const ACTIONS = Object.freeze({
   PASSWORD_RESET_REQUESTED: 'PASSWORD_RESET_REQUESTED',  // pidió el enlace de recuperación
   PASSWORD_RESET:   'PASSWORD_RESET',                     // cambió la contraseña con el enlace
   PASSWORD_CHANGED: 'PASSWORD_CHANGED',                   // cambió la contraseña desde su sesión
+  REGISTER:         'REGISTER',                           // un ciudadano creó su cuenta
+  EMAIL_VERIFIED:   'EMAIL_VERIFIED',                     // confirmó su email
+  ACCOUNT_DELETED:  'ACCOUNT_DELETED',                    // el ciudadano dio de baja su cuenta
   ROLE_CHANGED:     'ROLE_CHANGED',
   COMPANY_ASSIGNED: 'COMPANY_ASSIGNED',
   APPROVE_AI:       'APPROVE_AI',

@@ -18,7 +18,9 @@ const findByEmail = async (email) => {
       totp_pending_secret,
       totp_enabled,
       is_active,
-      deleted_at
+      deleted_at,
+      email_verified_at,
+      zone_id
     FROM users
     WHERE email = ?
     LIMIT 1`,
@@ -39,7 +41,9 @@ const findById = async (id) => {
       totp_enabled,
       is_active,
       deleted_at,
-      password_changed_at
+      password_changed_at,
+      email_verified_at,
+      zone_id
     FROM users
     WHERE id = ?
     LIMIT 1`,

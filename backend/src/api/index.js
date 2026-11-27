@@ -6,6 +6,7 @@ const router     = Router()
 
 router.use('/auth',              require('../modules/auth/routes/auth.routes'))
 router.use('/users',             require('../modules/users/routes/users.routes'))
+router.use('/citizens',          require('../modules/citizens/routes/citizens.routes'))
 router.use('/companies',         require('../modules/users/routes/company.routes'))
 router.use('/waste-types',       require('../modules/waste-types/routes/waste-types.routes'))
 router.use('/zones',             require('../modules/zones/routes/zones.routes'))

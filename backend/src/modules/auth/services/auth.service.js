@@ -1,5 +1,6 @@
 'use strict'
 
+const crypto = require('crypto')
 const bcrypt  = require('bcryptjs')
 const jwt     = require('jsonwebtoken')
 const { jwt: jwtConfig } = require('../../../config/env')
@@ -42,6 +43,13 @@ const verifyToken = (token) => {
   return jwt.verify(token, jwtConfig.secret)
 }
 
+// ── Tokens de un solo uso (enlaces por email) ────────────
+// Se usan en recuperación de contraseña y confirmación de email.
+// 32 bytes aleatorios = 64 caracteres hexadecimales: imposibles de
+// adivinar. En la base se guarda solo su hash SHA-256.
+const generateEmailToken = () => crypto.randomBytes(32).toString('hex')
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex')
+
 // ¿El token se emitió antes del último cambio de contraseña?
 // Si es así, la sesión quedó cerrada al cambiar la contraseña.
 // iat (issued at) viene en segundos; password_changed_at es una fecha.
@@ -78,5 +86,7 @@ module.exports = {
   signPendingToken,
   verifyToken,
   buildTokenPayload,
-  issuedBeforePasswordChange
+  issuedBeforePasswordChange,
+  generateEmailToken,
+  hashToken
 }

@@ -8,6 +8,7 @@ const { ok, fail } = require('../../../shared/utils/responses')
 const { ROLES }    = require('../../../shared/utils/roles')
 const auditService = require('../../audit/services/audit.service')
 const passwordResetService = require('../services/password-reset.service')
+const registrationService  = require('../services/registration.service')
 const logger       = require('../../../shared/utils/logger')
 
 // Registra en auditoría una acción de autenticación con IP y navegador.
@@ -78,6 +79,17 @@ const login = async (req, res) => {
       requiresTOTP: true,
       pendingToken
     }, 'Se requiere código de autenticación', 200)
+  }
+
+  // Ciudadano que todavía no confirmó su email. Se informa con un código
+  // para que el frontend ofrezca reenviar el enlace. (Solo se llega acá
+  // con la contraseña correcta, así que no revela nada a un tercero.)
+  if (user.role === ROLES.CITIZEN && !user.email_verified_at) {
+    return res.status(403).json({
+      ok:      false,
+      code:    'EMAIL_NOT_VERIFIED',
+      message: 'Confirmá tu email antes de iniciar sesión. Si no te llegó el mail, podés pedir otro.'
+    })
   }
 
   if (user.role === ROLES.ADMIN && !user.totp_enabled) {
@@ -224,6 +236,75 @@ const refreshToken = async (req, res) => {
   })
 
   return ok(res, null, 'Token renovado')
+}
+
+// ── Registro de ciudadano ─────────────────────────────────
+// Igual que forgot-password: responde lo mismo y enseguida, exista o no
+// el email, y hace el trabajo después. El barrio sí se valida antes,
+// porque que un barrio exista no es información privada.
+const register = async (req, res) => {
+  const { name, email, password, zone_id } = req.body
+  await registrationService.assertZone(zone_id)
+
+  const { ip_address, user_agent } = auditService.fromRequest(req)
+  registrationService
+    .register({ name, email, password, zone_id, ip: ip_address, userAgent: user_agent })
+    .catch(err => logger.error(`Registro de ciudadano: ${err.message}`))
+
+  return ok(res, null,
+    `Te enviamos un mail a ${email} para confirmar la cuenta. Revisá también la carpeta de spam.`, 201)
+}
+
+// ── Confirmar email ───────────────────────────────────────
+const verifyEmail = async (req, res) => {
+  const { ip_address, user_agent } = auditService.fromRequest(req)
+  await registrationService.verifyEmail({ token: req.body.token, ip: ip_address, userAgent: user_agent })
+  return ok(res, null, 'Email confirmado. Ya podés iniciar sesión.')
+}
+
+// ── Reenviar el enlace de confirmación ────────────────────
+const resendVerification = async (req, res) => {
+  registrationService
+    .resendVerification({ email: req.body.email })
+    .catch(err => logger.error(`Reenvío de confirmación: ${err.message}`))
+  return ok(res, null,
+    'Si hay una cuenta pendiente de confirmar con ese email, te enviamos un enlace nuevo.')
+}
+
+// ── Datos del usuario logueado ────────────────────────────
+// El frontend lo usa al abrir la app para saber quién es, qué rol
+// tiene (qué pantallas mostrar) y, si es ciudadano, cuál es su barrio
+const me = async (req, res) => {
+  const [rows] = await pool.execute(
+    `SELECT
+       u.id, u.name, u.email, u.role, u.company_id, u.phone,
+       u.totp_enabled, u.email_verified_at, u.created_at,
+       c.name AS company_name,
+       z.id   AS zone_id,
+       z.name AS zone_name
+     FROM users u
+     LEFT JOIN companies c ON c.id = u.company_id
+     LEFT JOIN zones z     ON z.id = u.zone_id AND z.is_active = TRUE
+     WHERE u.id = ?`,
+    [req.user.id]
+  )
+  const u = rows[0]
+  if (!u) return fail(res, 'Usuario no encontrado', 404)
+
+  return ok(res, {
+    user: {
+      id:             u.id,
+      name:           u.name,
+      email:          u.email,
+      role:           u.role,
+      phone:          u.phone,
+      company:        u.company_id ? { id: u.company_id, name: u.company_name } : null,
+      zone:           u.zone_id ? { id: u.zone_id, name: u.zone_name } : null,
+      totp_enabled:   Boolean(u.totp_enabled),
+      email_verified: Boolean(u.email_verified_at),
+      created_at:     u.created_at
+    }
+  })
 }
 
 // ── Olvidé mi contraseña ──────────────────────────────────
@@ -513,6 +594,10 @@ module.exports = {
   forgotPassword,
   resetPassword,
   changePassword,
+  register,
+  verifyEmail,
+  resendVerification,
+  me,
   logout,
   setupTOTP,
   enableTOTP,

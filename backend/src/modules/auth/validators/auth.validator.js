@@ -70,6 +70,35 @@ const strongPassword = (field) =>
 // max 72: bcrypt ignora lo que pase de 72 bytes, así que una contraseña
 // más larga daría una falsa sensación de seguridad
 
+// Reglas para POST /auth/register (cuenta de ciudadano)
+const registerRules = [
+  body('name')
+    .trim()
+    .notEmpty().withMessage('El nombre es requerido')
+    .isLength({ min: 2, max: 100 }).withMessage('El nombre debe tener entre 2 y 100 caracteres'),
+
+  body('email')
+    .trim()
+    .notEmpty().withMessage('El email es requerido')
+    .isEmail().withMessage('Email inválido')
+    .isLength({ max: 150 }).withMessage('El email es demasiado largo')
+    .normalizeEmail(),
+
+  strongPassword('password'),
+
+  body('zone_id')
+    .optional({ values: 'null' })
+    .isInt({ min: 1 }).withMessage('Barrio inválido')
+    .toInt()
+]
+
+// Reglas para POST /auth/verify-email
+const verifyEmailRules = [
+  body('token')
+    .notEmpty().withMessage('El enlace de confirmación es requerido')
+    .isHexadecimal().isLength({ min: 64, max: 64 }).withMessage('El enlace de confirmación no es válido')
+]
+
 // Reglas para POST /auth/forgot-password
 const forgotPasswordRules = [
   body('email')
@@ -108,5 +137,9 @@ module.exports = {
   refreshTokenRules,
   forgotPasswordRules,
   resetPasswordRules,
-  changePasswordRules
+  changePasswordRules,
+  registerRules,
+  verifyEmailRules,
+  // resend-verification valida lo mismo que forgot-password: un email
+  resendVerificationRules: forgotPasswordRules
 }

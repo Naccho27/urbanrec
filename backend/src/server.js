@@ -5,6 +5,7 @@ const { server }     = require('./config/env')
 const app            = require('./app')
 const socketManager  = require('./socket/index')
 const alertsService  = require('./modules/notifications/services/alerts.service')
+const registrationService = require('./modules/auth/services/registration.service')
 
 // Crear servidor HTTP a partir de la app Express
 // Socket.IO necesita el httpServer, no la app directamente
@@ -23,4 +24,7 @@ httpServer.listen(server.port, () => {
   // Se inician después de levantar Socket.IO porque avisan en tiempo real
   alertsService.startScheduler()
   console.log(`⏰ Alertas automáticas activas`)
+
+  // Borra cada 6 horas las cuentas de ciudadano que no se confirmaron en 7 días
+  registrationService.startCleanup()
 })

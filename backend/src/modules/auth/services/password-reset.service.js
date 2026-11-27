@@ -24,7 +24,6 @@
 // contraseña igual hace falta el código para entrar.
 // ─────────────────────────────────────────────────────────
 
-const crypto       = require('crypto')
 const pool         = require('../../../config/db')
 const logger       = require('../../../shared/utils/logger')
 const cache        = require('../../../shared/services/cache.service')
@@ -33,17 +32,12 @@ const authModel    = require('../models/auth.model')
 const authService  = require('./auth.service')
 const emailService = require('../../notifications/services/email.service')
 const auditService = require('../../audit/services/audit.service')
+const { escapeHtml } = require('../../../shared/utils/escape-html')
 
 const TOKEN_TTL_MIN         = 30   // vigencia del enlace
 const MAX_REQUESTS_PER_HOUR = 3    // pedidos por cuenta, para no llenar la casilla de nadie
 
-const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex')
-
-// El nombre del usuario va dentro del HTML del mail: se escapa para que
-// un nombre con etiquetas no se interprete como HTML
-const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-}[c]))
+const { hashToken } = authService
 
 const userForAudit = (user) => ({ id: user.id, role: user.role, company_id: user.company_id })
 
@@ -70,7 +64,7 @@ const requestReset = async ({ email, ip, userAgent }) => {
     [user.id]
   )
 
-  const token = crypto.randomBytes(32).toString('hex')   // 64 caracteres hexadecimales
+  const token = authService.generateEmailToken()   // 64 caracteres hexadecimales
   await pool.execute(
     `INSERT INTO password_resets (user_id, token_hash, expires_at, requested_ip)
      VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), ?)`,
