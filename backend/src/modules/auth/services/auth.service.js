@@ -28,8 +28,10 @@ const signToken = (payload) => {
 
 // Genera un refresh token de larga duración
 // Se usa para renovar el access token sin re-login
+// Lleva purpose 'refresh' para que no se pueda usar como access token
+// (vive 7 días) y para que /auth/refresh no acepte otro tipo de token.
 const signRefreshToken = (payload) => {
-  return jwt.sign(payload, jwtConfig.secret, {
+  return jwt.sign({ ...payload, purpose: 'refresh' }, jwtConfig.secret, {
     expiresIn: jwtConfig.refreshExpires
   })
 }
@@ -38,6 +40,15 @@ const signRefreshToken = (payload) => {
 // Retorna el payload o lanza error si es inválido/expirado
 const verifyToken = (token) => {
   return jwt.verify(token, jwtConfig.secret)
+}
+
+// ¿El token se emitió antes del último cambio de contraseña?
+// Si es así, la sesión quedó cerrada al cambiar la contraseña.
+// iat (issued at) viene en segundos; password_changed_at es una fecha.
+const issuedBeforePasswordChange = (decoded, user) => {
+  if (!user?.password_changed_at || !decoded?.iat) return false
+  const changedAtSec = Math.floor(new Date(user.password_changed_at).getTime() / 1000)
+  return decoded.iat < changedAtSec
 }
 
 // Construye el payload estándar del token JWT
@@ -66,5 +77,6 @@ module.exports = {
   signRefreshToken,
   signPendingToken,
   verifyToken,
-  buildTokenPayload
+  buildTokenPayload,
+  issuedBeforePasswordChange
 }

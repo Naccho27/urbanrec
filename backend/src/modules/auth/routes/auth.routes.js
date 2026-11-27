@@ -15,7 +15,10 @@ const {
   enableTOTPRules,
   setupTOTPRules,
   disableTOTPRules,
-  refreshTokenRules
+  refreshTokenRules,
+  forgotPasswordRules,
+  resetPasswordRules,
+  changePasswordRules
 } = require('../validators/auth.validator')
 
 const router = Router()
@@ -62,6 +65,24 @@ router.post('/2fa/initial-enable',
   asyncWrapper(authController.initialEnableTOTP)
 )
 
+// POST /api/v1/auth/forgot-password  (pide el enlace por email)
+// authLimiter: frena a quien quiera usar el formulario para mandar
+// cientos de mails o para probar qué emails existen
+router.post('/forgot-password',
+  authLimiter,
+  forgotPasswordRules,
+  validate,
+  asyncWrapper(authController.forgotPassword)
+)
+
+// POST /api/v1/auth/reset-password  (contraseña nueva con el enlace)
+router.post('/reset-password',
+  authLimiter,
+  resetPasswordRules,
+  validate,
+  asyncWrapper(authController.resetPassword)
+)
+
 // POST /api/v1/auth/refresh
 router.post('/refresh',
   refreshTokenRules,
@@ -92,6 +113,16 @@ router.post('/2fa/disable',
   disableTOTPRules,
   validate,
   asyncWrapper(authController.disableTOTP)
+)
+
+// PATCH /api/v1/auth/password  (cambio de contraseña desde la sesión)
+// Pide la contraseña actual; authLimiter frena intentos de adivinarla
+router.patch('/password',
+  verifyJWT,
+  authLimiter,
+  changePasswordRules,
+  validate,
+  asyncWrapper(authController.changePassword)
 )
 
 // POST /api/v1/auth/logout

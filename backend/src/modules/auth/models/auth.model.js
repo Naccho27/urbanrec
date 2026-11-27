@@ -38,7 +38,8 @@ const findById = async (id) => {
       company_id,
       totp_enabled,
       is_active,
-      deleted_at
+      deleted_at,
+      password_changed_at
     FROM users
     WHERE id = ?
     LIMIT 1`,

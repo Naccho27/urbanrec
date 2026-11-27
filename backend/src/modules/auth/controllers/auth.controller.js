@@ -7,6 +7,8 @@ const pool         = require('../../../config/db')
 const { ok, fail } = require('../../../shared/utils/responses')
 const { ROLES }    = require('../../../shared/utils/roles')
 const auditService = require('../../audit/services/audit.service')
+const passwordResetService = require('../services/password-reset.service')
+const logger       = require('../../../shared/utils/logger')
 
 // Registra en auditoría una acción de autenticación con IP y navegador.
 // user puede ser null (intento de login con un email que no existe).
@@ -190,10 +192,24 @@ const refreshToken = async (req, res) => {
     return fail(res, 'Refresh token inválido o expirado', 401)
   }
 
+  // Solo se acepta un refresh token. Antes se aceptaba cualquier token
+  // firmado por el servidor, incluido el pendingToken que se entrega
+  // después de la contraseña y ANTES del código TOTP: con solo la
+  // contraseña se podía canjear por una sesión completa y saltear el 2FA.
+  if (decoded.purpose !== 'refresh') {
+    return fail(res, 'Refresh token inválido o expirado', 401)
+  }
+
   const user = await authModel.findById(decoded.id)
 
   if (!user || !user.is_active || user.deleted_at) {
     return fail(res, 'Usuario no válido', 401)
+  }
+
+  if (authService.issuedBeforePasswordChange(decoded, user)) {
+    res.clearCookie('accessToken')
+    res.clearCookie('refreshToken')
+    return fail(res, 'La contraseña cambió. Inicie sesión nuevamente', 401)
   }
 
   const payload     = authService.buildTokenPayload(user)
@@ -208,6 +224,57 @@ const refreshToken = async (req, res) => {
   })
 
   return ok(res, null, 'Token renovado')
+}
+
+// ── Olvidé mi contraseña ──────────────────────────────────
+// Responde SIEMPRE lo mismo y enseguida, exista o no la cuenta. El
+// trabajo (buscar el usuario, generar el enlace y mandar el mail) se
+// hace después de responder: si se esperara, una cuenta existente
+// tardaría más en responder que una inexistente y por el tiempo de
+// respuesta se podría averiguar qué emails están registrados.
+const forgotPassword = async (req, res) => {
+  const { ip_address, user_agent } = auditService.fromRequest(req)
+
+  passwordResetService
+    .requestReset({ email: req.body.email, ip: ip_address, userAgent: user_agent })
+    .catch(err => logger.error(`Recuperación de contraseña: ${err.message}`))
+
+  return ok(res, null,
+    'Si el email corresponde a una cuenta, te enviamos un enlace para elegir una contraseña nueva. Revisá también la carpeta de spam.')
+}
+
+// ── Restablecer la contraseña con el enlace ───────────────
+const resetPassword = async (req, res) => {
+  const { ip_address, user_agent } = auditService.fromRequest(req)
+  await passwordResetService.resetPassword({
+    token:       req.body.token,
+    newPassword: req.body.password,
+    ip:          ip_address,
+    userAgent:   user_agent
+  })
+
+  // Por si el navegador tenía una sesión vieja: ya no sirve
+  res.clearCookie('accessToken')
+  res.clearCookie('refreshToken')
+  return ok(res, null, 'Contraseña actualizada. Ya podés iniciar sesión con la nueva.')
+}
+
+// ── Cambiar la contraseña desde la sesión ─────────────────
+// Las demás sesiones se cierran; la actual sigue con tokens nuevos
+// (emitidos después del cambio) para no obligar a loguearse de nuevo.
+const changePassword = async (req, res) => {
+  const { ip_address, user_agent } = auditService.fromRequest(req)
+  const user = await passwordResetService.changePassword({
+    userId:          req.user.id,
+    currentPassword: req.body.currentPassword,
+    newPassword:     req.body.newPassword,
+    ip:              ip_address,
+    userAgent:       user_agent
+  })
+
+  const payload = authService.buildTokenPayload(user)
+  setAuthCookies(res, authService.signToken(payload), authService.signRefreshToken(payload))
+  return ok(res, null, 'Contraseña actualizada. Se cerraron las sesiones en otros dispositivos.')
 }
 
 // ── Logout ────────────────────────────────────────────────
@@ -443,6 +510,9 @@ module.exports = {
   login,
   verifyTOTPLogin,
   refreshToken,
+  forgotPassword,
+  resetPassword,
+  changePassword,
   logout,
   setupTOTP,
   enableTOTP,

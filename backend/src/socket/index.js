@@ -36,11 +36,15 @@ const authenticateSocket = async (socket, next) => {
     }
 
     const decoded = authService.verifyToken(token)
-    if (decoded.purpose === 'totp_pending') return next(new Error('Token inválido'))
+    // Igual que verifyJWT: solo access tokens (ni pendingToken ni refresh)
+    if (decoded.purpose) return next(new Error('Token inválido'))
 
     const user = await authModel.findById(decoded.id)
     if (!user || !user.is_active || user.deleted_at) {
       return next(new Error('Usuario no autorizado o inactivo'))
+    }
+    if (authService.issuedBeforePasswordChange(decoded, user)) {
+      return next(new Error('La contraseña cambió. Inicie sesión nuevamente'))
     }
 
     socket.data.user = { id: user.id, role: user.role, company_id: user.company_id }

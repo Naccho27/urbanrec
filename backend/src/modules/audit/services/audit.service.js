@@ -15,6 +15,9 @@ const ACTIONS = Object.freeze({
   LOGIN_FAILED:     'LOGIN_FAILED',
   TOTP_ENABLED:     'TOTP_ENABLED',
   TOTP_DISABLED:    'TOTP_DISABLED',
+  PASSWORD_RESET_REQUESTED: 'PASSWORD_RESET_REQUESTED',  // pidió el enlace de recuperación
+  PASSWORD_RESET:   'PASSWORD_RESET',                     // cambió la contraseña con el enlace
+  PASSWORD_CHANGED: 'PASSWORD_CHANGED',                   // cambió la contraseña desde su sesión
   ROLE_CHANGED:     'ROLE_CHANGED',
   COMPANY_ASSIGNED: 'COMPANY_ASSIGNED',
   APPROVE_AI:       'APPROVE_AI',

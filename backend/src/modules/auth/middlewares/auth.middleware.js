@@ -38,9 +38,10 @@ const verifyJWT = async (req, res, next) => {
       return fail(res, 'Token inválido', 401)
     }
 
-    // Un pendingToken no sirve para acceder a rutas privadas
-    // Solo habilita completar el paso 2 del login
-    if (decoded.purpose === 'totp_pending') {
+    // Solo un access token abre rutas privadas. Un token con purpose es
+    // de otro tipo: el pendingToken (entre los dos pasos del login con 2FA)
+    // o el refresh token (vive 7 días y solo sirve para /auth/refresh)
+    if (decoded.purpose) {
       return fail(res, 'Token inválido para esta operación', 401)
     }
 
@@ -50,6 +51,14 @@ const verifyJWT = async (req, res, next) => {
 
     if (!user || !user.is_active || user.deleted_at) {
       return fail(res, 'Usuario no autorizado o inactivo', 401)
+    }
+
+    // Token emitido antes de cambiar o recuperar la contraseña:
+    // esa sesión quedó cerrada
+    if (authService.issuedBeforePasswordChange(decoded, user)) {
+      res.clearCookie('accessToken')
+      res.clearCookie('refreshToken')
+      return fail(res, 'La contraseña cambió. Inicie sesión nuevamente', 401)
     }
 
         // ── Control de inactividad ───────────────────────────

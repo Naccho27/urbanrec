@@ -60,6 +60,40 @@ const disableTOTPRules = [
 ]
 
 // Reglas para POST /auth/refresh
+// Contraseña nueva: mismas reglas que al crear un usuario
+const strongPassword = (field) =>
+  body(field)
+    .notEmpty().withMessage('La contraseña es requerida')
+    .isLength({ min: 8, max: 72 }).withMessage('La contraseña debe tener entre 8 y 72 caracteres')
+    .matches(/[A-Z]/).withMessage('Debe contener al menos una mayúscula')
+    .matches(/[0-9]/).withMessage('Debe contener al menos un número')
+// max 72: bcrypt ignora lo que pase de 72 bytes, así que una contraseña
+// más larga daría una falsa sensación de seguridad
+
+// Reglas para POST /auth/forgot-password
+const forgotPasswordRules = [
+  body('email')
+    .trim()
+    .notEmpty().withMessage('El email es requerido')
+    .isEmail().withMessage('Email inválido')
+    .normalizeEmail()
+]
+
+// Reglas para POST /auth/reset-password
+const resetPasswordRules = [
+  body('token')
+    .notEmpty().withMessage('El enlace de recuperación es requerido')
+    .isHexadecimal().isLength({ min: 64, max: 64 }).withMessage('El enlace de recuperación no es válido'),
+  strongPassword('password')
+]
+
+// Reglas para PATCH /auth/password (cambio desde la sesión)
+const changePasswordRules = [
+  body('currentPassword')
+    .notEmpty().withMessage('La contraseña actual es requerida'),
+  strongPassword('newPassword')
+]
+
 const refreshTokenRules = [
   body('refreshToken')
     .notEmpty().withMessage('El refresh token es requerido')
@@ -71,5 +105,8 @@ module.exports = {
   enableTOTPRules,
   setupTOTPRules,
   disableTOTPRules,
-  refreshTokenRules
+  refreshTokenRules,
+  forgotPasswordRules,
+  resetPasswordRules,
+  changePasswordRules
 }
