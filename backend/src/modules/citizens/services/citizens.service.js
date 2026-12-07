@@ -101,6 +101,7 @@ const deleteAccount = async (requestingUser, { password, ip, userAgent }) => {
     [id]
   )
   await cache.del(`activity:${id}`)
+  require('../../../socket/rooms').disconnectUser(id)
 
   // En la auditoría queda el hecho, sin los datos borrados
   await auditService.record({

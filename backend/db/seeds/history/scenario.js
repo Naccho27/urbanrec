@@ -118,7 +118,7 @@ const MIN_REST_HOURS = 12
 // [REAL] Feriados nacionales 2026 (abril–noviembre).
 // Fuente: Chequeado, "Feriados 2026" (calendario oficial).
 // policy:
-//   'no_service' → Cotreco no presta servicio (Día del Trabajador)
+//   'no_service' → Cotreco no presta servicio (Día del Trabajador y Día del Recolector)
 //   'reduced'    → se presta con guardia reducida (sale más tarde y
 //                  rinde menos)  [SUPUESTO sobre la política de Cotreco]
 const HOLIDAYS = {
@@ -129,6 +129,13 @@ const HOLIDAYS = {
   '2026-07-09': { name: 'Día de la Independencia', policy: 'reduced' },
   '2026-07-10': { name: 'Día no laborable con fines turísticos', policy: 'reduced' },
   '2026-08-17': { name: 'Paso a la Inmortalidad de San Martín', policy: 'reduced' },
+  // [REAL] 2 de octubre: Día Nacional del Recolector de Residuos
+  // (Ley 24.854, 1997). No es feriado nacional, pero es el día del
+  // gremio y en las ciudades de la provincia (Córdoba, San Justo) y en
+  // Rosario no se presta el servicio.
+  // [SUPUESTO] En Villa María tampoco: no encontramos un aviso oficial
+  // de la Municipalidad para esa fecha; se asume la práctica habitual.
+  '2026-10-02': { name: 'Día del Recolector', policy: 'no_service' },
   '2026-10-12': { name: 'Día del Respeto a la Diversidad Cultural', policy: 'reduced' },
   '2026-11-23': { name: 'Día de la Soberanía Nacional', policy: 'reduced' }
 }

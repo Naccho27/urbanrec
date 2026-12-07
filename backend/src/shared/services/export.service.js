@@ -6,6 +6,23 @@ const dayjs       = require('dayjs')
 
 // ── CSV ───────────────────────────────────────────────────
 
+// Evita la "inyección de fórmulas" (CSV injection): Excel ejecuta como
+// fórmula cualquier celda que empiece con = + - @ (o tabulación / salto).
+// Si un conductor escribe en un incidente =HYPERLINK("http://...","Ver")
+// o algo peor, al abrir el CSV el municipio lo ejecutaría. Se antepone
+// un apóstrofo, que Excel muestra como texto. Los números (incluidos los
+// negativos que MySQL devuelve como texto, como -32.39) no se tocan.
+const FORMULA_START = /^[=+\-@\t\r]/
+const PLAIN_NUMBER  = /^[+-]?\d+(\.\d+)?$/
+
+const safeCell = (value) =>
+  typeof value === 'string' && FORMULA_START.test(value) && !PLAIN_NUMBER.test(value)
+    ? `'${value}`
+    : value
+
+const sanitizeRow = (row) =>
+  Object.fromEntries(Object.entries(row).map(([key, value]) => [key, safeCell(value)]))
+
 // Convierte un array de objetos a formato CSV
 // fields define qué columnas incluir y con qué etiqueta
 const toCSV = (data, fields) => {
@@ -19,7 +36,7 @@ const toCSV = (data, fields) => {
     withBOM:   true   // BOM para que Excel lo abra correctamente con tildes
   })
 
-  return parser.parse(data)
+  return parser.parse(data.map(sanitizeRow))
 }
 
 // ── PDF ───────────────────────────────────────────────────
@@ -133,4 +150,8 @@ const toPDF = (res, { title, headers, rows, filename }) => {
   doc.end()
 }
 
-module.exports = { toCSV, toPDF }
+module.exports = {
+  safeCell,
+  toCSV,
+  toPDF
+}

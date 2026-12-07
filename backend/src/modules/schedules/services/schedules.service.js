@@ -1,5 +1,6 @@
 'use strict'
 
+const { ymd } = require('../../../shared/utils/schedule-format')
 const scheduleModel = require('../models/schedule.model')
 const routeModel    = require('../../collection-routes/models/collection-route.model')
 const companyModel  = require('../../users/models/company.model')
@@ -85,7 +86,9 @@ const create = async (data, requestingUser) => {
   }
 
   // valid_from no puede ser anterior a hoy
-  const today = new Date().toISOString().split('T')[0]
+  // Hoy en hora local (antes en UTC: de 21 a 24 h rechazaba un cronograma
+  // que empezaba hoy por "anterior a hoy")
+  const today = ymd(new Date())
   if (data.valid_from < today) {
     const err = new Error('La fecha de inicio no puede ser anterior a hoy')
     err.statusCode = 400

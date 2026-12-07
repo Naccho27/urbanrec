@@ -7,6 +7,7 @@ const logger     = require('../../../shared/utils/logger')
 const ACTIONS = Object.freeze({
   CREATE:           'CREATE',
   UPDATE:           'UPDATE',
+  OFFLINE_SYNC:     'OFFLINE_SYNC',                       // el conductor sincronizó datos tomados sin conexión
   DELETE:           'DELETE',
   SOFT_DELETE:      'SOFT_DELETE',
   REACTIVATE:       'REACTIVATE',

@@ -2,6 +2,7 @@
 
 const mysql = require('mysql2/promise')
 const { db }  = require('./env')
+const { sessionOffset } = require('../shared/utils/timezone')
 
 const pool = mysql.createPool({
   host:               db.host,
@@ -15,10 +16,17 @@ const pool = mysql.createPool({
   timezone:           'local' // usa la zona horaria local del servidor
 })
 
+// Cada conexión nueva del pool trabaja en la misma zona que Node: así
+// NOW(), CURDATE() y CURRENT_TIMESTAMP coinciden con las fechas que arma
+// el backend, aunque el servidor MySQL esté configurado en UTC
+pool.on('connection', (connection) => {
+  connection.query('SET time_zone = ?', [sessionOffset()])
+})
+
 // Verificar conexión al iniciar
 pool.getConnection()
   .then(conn => {
-    console.log('✅ Conexión a MySQL establecida')
+    console.log(`✅ Conexión a MySQL establecida (zona horaria ${process.env.TZ}, ${sessionOffset()})`)
     conn.release()
   })
   .catch(err => {

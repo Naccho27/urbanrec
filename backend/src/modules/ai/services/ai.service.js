@@ -6,10 +6,15 @@ const logger = require('../../../shared/utils/logger')
 const { ai } = require('../../../config/env')
 
 // Cliente HTTP hacia el microservicio Python (FastAPI)
+// X-Internal-Key: clave compartida con el servicio de IA (AI_SERVICE_KEY),
+// para que solo el backend pueda usarlo (ver ai-service/security.py)
 const aiClient = axios.create({
   baseURL: ai.serviceUrl,
   timeout: 30000,   // 30 segundos — OR-Tools puede tardar
-  headers: { 'Content-Type': 'application/json' }
+  headers: {
+    'Content-Type': 'application/json',
+    ...(ai.serviceKey && { 'X-Internal-Key': ai.serviceKey })
+  }
 })
 
 // ── Optimización de rutas (OR-Tools VRP) ─────────────────

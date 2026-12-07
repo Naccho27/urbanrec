@@ -57,12 +57,15 @@ app.use(compression({
   threshold: 1024
 }))
 
-// ── Rate limiting general ─────────────────────────────────
-// 200 requests por IP cada 15 minutos
-app.use(generalLimiter)
-
 // ── Cookies ───────────────────────────────────────────────
 app.use(cookieParser())
+
+// ── Rate limiting general ─────────────────────────────────
+// Va después de leer las cookies: con sesión iniciada se cuenta por
+// usuario (1000 cada 15 minutos) y sin sesión por IP (300). Antes eran
+// 200 por IP, compartidos por toda la Municipalidad o toda la base de
+// Cotreco (ver rateLimit.middleware.js)
+app.use(generalLimiter)
 
 // ── Parsing ───────────────────────────────────────────────
 app.use(express.json())

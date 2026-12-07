@@ -62,13 +62,15 @@ const syncQueueRules = [
     .notEmpty().withMessage('execution_id requerido')
     .isInt({ min: 1 }),
 
+  // Topes por envío: una jornada de 10 h con un punto por minuto son
+  // 600 puntos; 2000 deja margen sin permitir lotes gigantes
   body('gps_points')
     .optional()
-    .isArray(),
+    .isArray({ max: 2000 }).withMessage('Máximo 2000 puntos GPS por envío'),
 
   body('zone_visits')
     .optional()
-    .isArray()
+    .isArray({ max: 100 }).withMessage('Máximo 100 confirmaciones por envío')
 ]
 
 const idParamRules = [

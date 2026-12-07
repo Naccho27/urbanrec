@@ -119,6 +119,15 @@ const findActiveExecutions = async (company_id = null) => {
   return rows
 }
 
+// La salida de un cronograma en un día (hay como máximo una)
+const findExecutionBySchedule = async (scheduleId, date) => {
+  const [rows] = await pool.execute(
+    'SELECT id, status FROM route_executions WHERE schedule_id = ? AND execution_date = ? LIMIT 1',
+    [scheduleId, date]
+  )
+  return rows[0] || null
+}
+
 const createExecution = async ({
   schedule_id, collection_route_id, company_id,
   conductor_id, execution_date, zones_total
@@ -196,9 +205,9 @@ const saveGpsPointsBatch = async (points) => {
     p.conductor_id,
     p.latitude,
     p.longitude,
-    p.accuracy_meters || null,
-    p.speed_kmh       || null,
-    p.heading         || null,
+    p.accuracy_meters ?? null,   // ?? y no ||: una velocidad o precisión 0 es un dato válido
+    p.speed_kmh       ?? null,
+    p.heading         ?? null,
     p.recorded_at     || new Date(),
     true  // is_offline_sync siempre true en batch
   ])
@@ -269,16 +278,32 @@ const zoneAlreadyVisited = async (executionId, zoneId) => {
   return rows.length > 0
 }
 
-const saveZoneVisit = async ({ execution_id, zone_id, method, notes }) => {
+// visited_at: hora real de la visita. En línea es ahora; en la
+// sincronización offline es la hora del punto GPS o de la confirmación
+const saveZoneVisit = async ({ execution_id, zone_id, method, notes, visited_at = null }) => {
   const [result] = await pool.execute(
     `INSERT INTO zone_visits (execution_id, zone_id, method, visited_at, notes)
-     VALUES (?, ?, ?, NOW(), ?)`,
-    [execution_id, zone_id, method || 'auto', notes || null]
+     VALUES (?, ?, ?, COALESCE(?, NOW()), ?)`,
+    [execution_id, zone_id, method || 'auto', visited_at, notes || null]
   )
   return result.insertId
 }
 
+// Segundos (epoch) en los que ya hay un punto guardado para la salida,
+// entre dos horas. Sirve para ignorar los puntos de un lote reenviado.
+const findPointSecondsBetween = async (executionId, from, to) => {
+  const [rows] = await pool.execute(
+    `SELECT UNIX_TIMESTAMP(recorded_at) AS sec
+     FROM gps_tracking
+     WHERE execution_id = ? AND recorded_at BETWEEN ? AND ?`,
+    [executionId, from, to]
+  )
+  return new Set(rows.map(r => Number(r.sec)))
+}
+
 module.exports = {
+  findPointSecondsBetween,
+  findExecutionBySchedule,
   findExecutionById,
   findExecutions,
   findActiveExecutions,

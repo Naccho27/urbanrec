@@ -46,6 +46,10 @@ const authenticateSocket = async (socket, next) => {
     if (authService.issuedBeforePasswordChange(decoded, user)) {
       return next(new Error('La contraseña cambió. Inicie sesión nuevamente'))
     }
+    // Sesión cerrada con logout
+    if (await authService.isRevoked(decoded)) {
+      return next(new Error('Sesión cerrada. Inicie sesión nuevamente'))
+    }
 
     socket.data.user = { id: user.id, role: user.role, company_id: user.company_id }
     next()
@@ -75,7 +79,11 @@ const init = (httpServer) => {
     },
     // Tiempo en ms que espera antes de desconectar un cliente inactivo
     pingTimeout:  60000,
-    pingInterval: 25000
+    pingInterval: 25000,
+    // Tamaño máximo de un mensaje del cliente. Los clientes solo mandan
+    // eventos chicos (unirse a un barrio, por ejemplo): 16 KB sobran.
+    // El valor por defecto (1 MB) permitía cargar memoria del servidor.
+    maxHttpBufferSize: 16 * 1024
   })
 
   // Se valida el token antes de aceptar cada conexión

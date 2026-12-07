@@ -5,7 +5,7 @@ const asyncWrapper = require('../../../shared/middlewares/asyncWrapper')
 const validate     = require('../../../shared/middlewares/validate.middleware')
 const { verifyJWT } = require('../middlewares/auth.middleware')
 const { body } = require('express-validator')
-const { authLimiter } = require('../../../shared/middlewares/rateLimit.middleware')
+const { authLimiter, loginLimiter, loginIpLimiter } = require('../../../shared/middlewares/rateLimit.middleware')
 
 
 const authController = require('../controllers/auth.controller')
@@ -30,7 +30,8 @@ const router = Router()
 // Correcto — limitar primero, validar después
 // POST /api/v1/auth/login
 router.post('/login',
-  authLimiter,   // ← primero
+  loginIpLimiter,   // ← primero: tope por IP (alcanza para toda una oficina)
+  loginLimiter,     // y por IP + email (no bloquea a los compañeros)
   loginRules,
   validate,
   asyncWrapper(authController.login)

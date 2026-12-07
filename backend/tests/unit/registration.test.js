@@ -139,6 +139,7 @@ describe('login de un ciudadano sin confirmar', () => {
       password_hash, totp_enabled: 0, is_active: 1, deleted_at: null, email_verified_at: null
     }))
     mock.method(authModel, 'registerLoginAttempt', async () => {})
+    mock.method(authModel, 'countRecentFailures', async () => 0)
     mock.method(auditService, 'record', async () => {})
 
     const res = { statusCode: 200, cookies: {} }

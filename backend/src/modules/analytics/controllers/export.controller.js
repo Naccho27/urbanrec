@@ -8,10 +8,22 @@ const { ROLES }     = require('../../../shared/utils/roles')
 const dayjs         = require('dayjs')
 
 // Helper para parsear filtros de fecha
-const getDateFilters = (query) => ({
-  from: query.from || dayjs().startOf('month').format('YYYY-MM-DD'),
-  to:   query.to   || dayjs().format('YYYY-MM-DD')
-})
+// Tope del período exportado (con o sin fechas explícitas: si solo viene
+// "desde", "hasta" es hoy y el período igual tiene que entrar en el tope)
+const MAX_DAYS = 366
+
+const getDateFilters = (query) => {
+  const from = query.from || dayjs().startOf('month').format('YYYY-MM-DD')
+  const to   = query.to   || dayjs().format('YYYY-MM-DD')
+  const days = dayjs(to).diff(dayjs(from), 'day')
+  if (days < 0 || days > MAX_DAYS) {
+    throw Object.assign(
+      new Error(`El período tiene que ir de "desde" a "hasta" y no superar ${MAX_DAYS} días`),
+      { statusCode: 400 }
+    )
+  }
+  return { from, to }
+}
 
 // Helper para aplicar filtro de empresa
 const getCompanyFilter = (requestingUser, queryCompanyId) => {

@@ -10,7 +10,8 @@
     "migrate": "node db/migrate.js",
     "migrate:status": "node db/migrate.js --status",
     "seed:history": "node db/seeds/generate-history.js",
-    "vapid": "web-push generate-vapid-keys"
+    "vapid": "web-push generate-vapid-keys",
+    "create-admin": "node db/create-admin.js"
   },
   "keywords": [],
   "author": "",

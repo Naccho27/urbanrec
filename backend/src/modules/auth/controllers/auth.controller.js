@@ -25,6 +25,21 @@ const auditAuth = (req, user, action, new_values = null) =>
     ...auditService.fromRequest(req)
   })
 
+// ── Límite de intentos por cuenta ────────────────────────
+// 5 intentos fallidos (contraseña o código 2FA) en 15 minutos bloquean
+// esa cuenta hasta que pase la ventana. Antes solo había límite por IP:
+// quien probara contraseñas o códigos desde muchas IPs no tenía freno.
+// La respuesta es la misma exista o no el email, para no revelar cuáles
+// están registrados. Un ingreso correcto reinicia el contador.
+const MAX_FAILED_ATTEMPTS = 5
+const FAILED_WINDOW_MIN   = 15
+
+const tooManyFailures = async (email) =>
+  (await authModel.countRecentFailures(email, FAILED_WINDOW_MIN)) >= MAX_FAILED_ATTEMPTS
+
+const failTooMany = (res) =>
+  fail(res, `Demasiados intentos fallidos para esta cuenta. Probá de nuevo en ${FAILED_WINDOW_MIN} minutos.`, 429)
+
 // Helper para setear las cookies de auth
 // Se reutiliza en login y verifyTOTPLogin
 const setAuthCookies = (res, accessToken, refreshToken) => {
@@ -51,9 +66,16 @@ const login = async (req, res) => {
   const ip         = req.ip
   const user_agent = req.headers['user-agent']
 
+  if (await tooManyFailures(email)) {
+    await authModel.registerLoginAttempt({ email, success: false, ip, user_agent })
+    return failTooMany(res)
+  }
+
   const user = await authModel.findByEmail(email)
 
   if (!user || !user.is_active || user.deleted_at) {
+    // Misma demora que con una cuenta real (ver comparePassword)
+    await authService.comparePassword(password, null)
     await authModel.registerLoginAttempt({ email, success: false, ip, user_agent })
     await auditAuth(req, user && user.is_active ? user : null, auditService.ACTIONS.LOGIN_FAILED,
       { email, reason: user ? 'cuenta inactiva' : 'email inexistente' })
@@ -70,9 +92,9 @@ const login = async (req, res) => {
   // Si tiene TOTP activo → respuesta intermedia
   // Emite un token temporal que habilita el paso 2 del login
   // Sin este token, /2fa/verify-login rechaza el request
+  // (El intento se registra en el paso 2, con el resultado del código:
+  // antes se registraba acá como fallido y sumaba al límite por cuenta)
   if (user.totp_enabled) {
-    await authModel.registerLoginAttempt({ email, success: false, ip, user_agent })
-
     const pendingToken = authService.signPendingToken(user.id)
 
     return ok(res, {
@@ -149,25 +171,41 @@ const verifyTOTPLogin = async (req, res) => {
   const userId = decoded.id
 
   const [rows] = await pool.execute(
-    'SELECT id, name, email, role, company_id, totp_secret, totp_enabled, is_active FROM users WHERE id = ? LIMIT 1',
+    'SELECT id, name, email, role, company_id, totp_secret, totp_enabled, totp_last_step, is_active, deleted_at FROM users WHERE id = ? LIMIT 1',
     [userId]
   )
   const user = rows[0]
 
-  if (!user || !user.is_active) {
+  if (!user || !user.is_active || user.deleted_at) {
     return fail(res, 'Usuario no encontrado', 404)
+  }
+
+  // Mismo límite por cuenta que la contraseña: sin esto, quien tuviera
+  // la contraseña podía probar códigos de 6 dígitos desde muchas IPs
+  if (await tooManyFailures(user.email)) {
+    return failTooMany(res)
   }
 
   if (!user.totp_enabled || !user.totp_secret) {
     return fail(res, 'TOTP no configurado para este usuario', 400)
   }
 
-  const valid = totpService.verifyTotpToken(user.totp_secret, token)
+  // checkLoginCode además rechaza un código ya usado (si alguien lo vio
+  // en la pantalla o lo interceptó, no puede reutilizarlo en su ventana)
+  const step  = totpService.checkLoginCode(user.totp_secret, token, user.totp_last_step)
+  const valid = step !== null
   if (!valid) {
     await authModel.registerLoginAttempt({ email: user.email, success: false, ip, user_agent })
     await auditAuth(req, user, auditService.ACTIONS.LOGIN_FAILED, { email: user.email, reason: 'código TOTP inválido' })
     return fail(res, 'Código de autenticación inválido o expirado', 401)
   }
+
+  // Se guarda el período del código usado; si el secret estaba cifrado con
+  // el formato anterior (AES-CBC), se vuelve a cifrar con AES-GCM
+  await pool.execute(
+    'UPDATE users SET totp_last_step = ?, totp_secret = ? WHERE id = ?',
+    [step, totpService.upgradeEncryption(user.totp_secret), user.id]
+  )
 
   const payload      = authService.buildTokenPayload(user)
   const accessToken  = authService.signToken(payload)
@@ -222,6 +260,23 @@ const refreshToken = async (req, res) => {
     res.clearCookie('accessToken')
     res.clearCookie('refreshToken')
     return fail(res, 'La contraseña cambió. Inicie sesión nuevamente', 401)
+  }
+
+  // Sesión cerrada con logout: el refresh token quedó revocado
+  if (await authService.isRevoked(decoded)) {
+    res.clearCookie('accessToken')
+    res.clearCookie('refreshToken')
+    return fail(res, 'Sesión cerrada. Inicie sesión nuevamente', 401)
+  }
+
+  // El token de acceso anterior deja de valer: si no, cada renovación
+  // dejaba vivo un token más que el logout no alcanzaba a revocar
+  if (req.cookies?.accessToken) {
+    try {
+      await authService.revokeToken(authService.verifyToken(req.cookies.accessToken))
+    } catch {
+      // Ya vencido o inválido: no hace falta revocarlo
+    }
   }
 
   const payload     = authService.buildTokenPayload(user)
@@ -363,7 +418,25 @@ const logout = async (req, res) => {
   // Limpiar el registro de actividad para invalidar la sesión
   const cache = require('../../../shared/services/cache.service')
   await cache.del(`activity:${req.user.id}`)
+
+  // Revocar los dos tokens de esta sesión: aunque alguien los haya
+  // copiado, dejan de servir ahora y no cuando vencen
+  const tokens = [
+    req.cookies?.accessToken || req.headers.authorization?.split(' ')[1],
+    req.cookies?.refreshToken
+  ]
+  for (const token of tokens) {
+    if (!token) continue
+    try {
+      await authService.revokeToken(authService.verifyToken(token))
+    } catch {
+      // Token vencido o inválido: no hace falta revocarlo
+    }
+  }
   await auditAuth(req, req.user, auditService.ACTIONS.LOGOUT)
+
+  // Cerrar también las conexiones en tiempo real abiertas
+  require('../../../socket/rooms').disconnectUser(req.user.id)
 
   res.clearCookie('accessToken')
   res.clearCookie('refreshToken')

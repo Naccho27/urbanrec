@@ -63,11 +63,11 @@ const create = async (data, conductorUser) => {
 
   const incident = await incidentModel.findById(id)
 
-  // Actualizar la ejecución a with_issues
-  await trackingModel.updateExecutionStatus(
-    data.execution_id,
-    EXECUTION_STATUS.WITH_ISSUES
-  )
+  // La ejecución sigue en curso. Antes se pasaba a with_issues, que es
+  // un estado FINAL ("finalizado con incidencias"): después de reportar,
+  // por ejemplo, una calle cortada, el conductor ya no podía mandar GPS,
+  // confirmar barrios ni finalizar el recorrido. El estado final lo
+  // decide completeExecution según haya incidentes abiertos.
 
   // Notificar en tiempo real a municipal y empresa
   socketService.emitIncident(data.execution_id, execution.company_id, incident)

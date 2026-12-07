@@ -242,6 +242,7 @@ describe('push-events', () => {
     { id: 10, name: 'Ramón Carrillo',  visit_order: 3, visited_at: visited.includes(10) ? new Date() : null }
   ]
   const setup = ({ ctx = context, visited = [] } = {}) => {
+    pushEvents.positionContextCache.clear()
     mock.method(publicModel, 'findExecutionContext', async () => ctx)
     mock.method(publicModel, 'findRouteProgress', async () => progress(visited))
     mock.method(publicModel, 'historicalMinutesPerZone', async () => 10)

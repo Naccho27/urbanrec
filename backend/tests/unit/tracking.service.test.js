@@ -62,8 +62,14 @@ describe('getExecutionById: acceso por rol (corrección de IDOR)', () => {
 })
 
 describe('createExecution: asignación de conductor', () => {
+  // Cronograma de lunes a domingo, vigente: los controles de fecha se
+  // prueban aparte en "createExecution: fecha y duplicados"
   const setup = (conductor) => {
-    mock.method(scheduleModel, 'findById', async () => ({ id: 3, company_id: 1, collection_route_id: 5 }))
+    mock.method(scheduleModel, 'findById', async () => ({
+      id: 3, company_id: 1, collection_route_id: 5,
+      is_active: 1, week_days: [1, 2, 3, 4, 5, 6, 7], valid_from: '2026-01-01', valid_until: null
+    }))
+    mock.method(trackingModel, 'findExecutionBySchedule', async () => null)
     mock.method(routeModel, 'getZones', async () => [{ id: 1 }, { id: 2 }, { id: 3 }])
     mock.method(userModel, 'findById', async () => conductor)
     const create = mock.method(trackingModel, 'createExecution', async () => 100)
@@ -102,6 +108,52 @@ describe('createExecution: asignación de conductor', () => {
   test('un operador no puede usar un cronograma de otra empresa', async () => {
     setup({ id: 8, role: 'conductor', company_id: 1, is_active: true })
     await rejectsWith(trackingService.createExecution({ schedule_id: 3, conductor_id: 8 }, OTHER_OP), 403)
+  })
+})
+
+describe('createExecution: fecha y duplicados', () => {
+  // 2026-11-12 es jueves (4)
+  const setup = ({ schedule = {}, existing = null, insertError = null } = {}) => {
+    mock.method(scheduleModel, 'findById', async () => ({
+      id: 3, company_id: 1, collection_route_id: 5,
+      is_active: 1, week_days: [1, 3, 5], valid_from: '2026-01-01', valid_until: null, ...schedule
+    }))
+    mock.method(trackingModel, 'findExecutionBySchedule', async () => existing)
+    mock.method(routeModel, 'getZones', async () => [{ id: 1 }])
+    const create = mock.method(trackingModel, 'createExecution', async () => {
+      if (insertError) throw insertError
+      return 100
+    })
+    mock.method(trackingModel, 'findExecutionById', async () => ({ ...EXECUTION }))
+    mock.method(auditService, 'record', async () => {})
+    return { create }
+  }
+
+  test('un día sin servicio de ese cronograma: 400', async () => {
+    const { create } = setup()
+    await rejectsWith(trackingService.createExecution({ schedule_id: 3, execution_date: '2026-11-12' }, OPERATOR), 400)
+    assert.equal(create.mock.callCount(), 0)
+  })
+
+  test('cronograma inactivo o fuera de vigencia: 400', async () => {
+    setup({ schedule: { is_active: 0 } })
+    await rejectsWith(trackingService.createExecution({ schedule_id: 3, execution_date: '2026-11-11' }, OPERATOR), 400)
+    mock.restoreAll()
+    setup({ schedule: { valid_until: '2026-11-01' } })
+    await rejectsWith(trackingService.createExecution({ schedule_id: 3, execution_date: '2026-11-11' }, OPERATOR), 400)
+  })
+
+  test('ya hay una salida ese día: 409 con el número de la existente', async () => {
+    const { create } = setup({ existing: { id: 55, status: 'in_progress' } })
+    await assert.rejects(
+      trackingService.createExecution({ schedule_id: 3, execution_date: '2026-11-11' }, OPERATOR),
+      (err) => err.statusCode === 409 && err.data.execution_id === 55)
+    assert.equal(create.mock.callCount(), 0)
+  })
+
+  test('dos pedidos al mismo tiempo: el índice único responde 409', async () => {
+    setup({ insertError: Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }) })
+    await rejectsWith(trackingService.createExecution({ schedule_id: 3, execution_date: '2026-11-11' }, OPERATOR), 409)
   })
 })
 

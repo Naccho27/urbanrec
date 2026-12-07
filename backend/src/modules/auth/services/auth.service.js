@@ -15,15 +15,30 @@ const hashPassword = async (plainPassword) => {
 
 // Compara una contraseña en texto plano con el hash
 // Retorna true si coinciden, false si no
+//
+// Si no hay hash (el email no existe o la cuenta está inactiva) igual se
+// hace una comparación contra un hash descartable. Antes el login
+// respondía en ~5 ms si el email no existía y en ~280 ms si existía
+// (lo que tarda bcrypt): midiendo el tiempo se podía averiguar qué
+// emails del personal están registrados. Ahora tarda lo mismo siempre.
+let dummyHash = null
 const comparePassword = async (plainPassword, hash) => {
+  if (!hash) {
+    dummyHash = dummyHash || await bcrypt.hash('comparacion-de-tiempo-constante', SALT_ROUNDS)
+    await bcrypt.compare(String(plainPassword || ''), dummyHash)
+    return false
+  }
   return bcrypt.compare(plainPassword, hash)
 }
 
 // Genera un access token JWT con los datos del usuario
 // Expira según JWT_EXPIRES_IN del .env (ej: 8h)
+// jwtid: identificador único del token, para poder revocarlo al cerrar
+// sesión (ver revokeToken)
 const signToken = (payload) => {
   return jwt.sign(payload, jwtConfig.secret, {
-    expiresIn: jwtConfig.expiresIn
+    expiresIn: jwtConfig.expiresIn,
+    jwtid:     crypto.randomUUID()
   })
 }
 
@@ -33,14 +48,40 @@ const signToken = (payload) => {
 // (vive 7 días) y para que /auth/refresh no acepte otro tipo de token.
 const signRefreshToken = (payload) => {
   return jwt.sign({ ...payload, purpose: 'refresh' }, jwtConfig.secret, {
-    expiresIn: jwtConfig.refreshExpires
+    expiresIn: jwtConfig.refreshExpires,
+    jwtid:     crypto.randomUUID()
   })
 }
 
 // Verifica y decodifica un token JWT
 // Retorna el payload o lanza error si es inválido/expirado
+// Se fija el algoritmo con el que se firman (HS256): un token que diga
+// usar otro algoritmo se rechaza aunque la librería lo soporte
 const verifyToken = (token) => {
-  return jwt.verify(token, jwtConfig.secret)
+  return jwt.verify(token, jwtConfig.secret, { algorithms: ['HS256'] })
+}
+
+// ── Revocación al cerrar sesión ──────────────────────────
+// Antes, cerrar sesión solo borraba las cookies del navegador: si alguien
+// había copiado el token, le seguía sirviendo hasta que venciera (8 horas
+// el de acceso, 7 días el de renovación). Ahora el id del token (jti) se
+// anota en Redis como revocado hasta su vencimiento, y verifyJWT,
+// /auth/refresh y Socket.IO lo rechazan.
+// Si Redis no está disponible no se puede consultar la lista: el sistema
+// sigue funcionando (no bloquea a nadie) y lo deja en el log. Los tokens
+// emitidos antes de este cambio no tienen jti y vencen solos.
+const revokeToken = async (decoded) => {
+  if (!decoded?.jti || !decoded?.exp) return false
+  const ttl = decoded.exp - Math.floor(Date.now() / 1000)
+  if (ttl <= 0) return false
+  const cache = require('../../../shared/services/cache.service')
+  return cache.set(`revoked:${decoded.jti}`, 1, ttl)
+}
+
+const isRevoked = async (decoded) => {
+  if (!decoded?.jti) return false
+  const cache = require('../../../shared/services/cache.service')
+  return (await cache.get(`revoked:${decoded.jti}`)) !== null
 }
 
 // ── Tokens de un solo uso (enlaces por email) ────────────
@@ -87,6 +128,8 @@ module.exports = {
   verifyToken,
   buildTokenPayload,
   issuedBeforePasswordChange,
+  revokeToken,
+  isRevoked,
   generateEmailToken,
   hashToken
 }

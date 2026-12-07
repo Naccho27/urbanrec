@@ -149,6 +149,9 @@ const deactivate = async (id, requestingUser) => {
 
   await userModel.softDelete(id)
 
+  // Un usuario desactivado deja de recibir datos en tiempo real ya mismo
+  require('../../../socket/rooms').disconnectUser(Number(id))
+
   await auditService.record({
   requestingUser,
   action:    auditService.ACTIONS.SOFT_DELETE,
@@ -161,7 +164,7 @@ const deactivate = async (id, requestingUser) => {
 
 // Reactiva un usuario
 const activate = async (id, requestingUser) => {
-  const user = await userModel.findById(id)
+  const user = await userModel.findById(id, { includeDeleted: true })
   if (!user) {
     const err = new Error('Usuario no encontrado')
     err.statusCode = 404

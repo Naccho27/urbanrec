@@ -77,15 +77,29 @@ const minutesBetween = (a, b) => (b.getTime() - a.getTime()) / 60000
 // ── Conexión ─────────────────────────────────────────────
 // Pool propio (no se reutiliza config/db.js porque ese módulo corta el
 // proceso si faltan variables del servidor como JWT_SECRET)
-const createPool = () => mysql.createPool({
-  host:            process.env.DB_HOST,
-  port:            parseInt(process.env.DB_PORT || '3306', 10),
-  user:            process.env.DB_USER,
-  password:        process.env.DB_PASSWORD,
-  database:        process.env.DB_NAME,
-  timezone:        'local',
-  connectionLimit: 2
-})
+//
+// Usa la misma zona horaria que el servidor (APP_TIMEZONE, por defecto la
+// de Villa María), en Node y en la sesión de MySQL: si no, en un equipo
+// o servidor configurado en UTC los horarios simulados quedarían corridos
+// tres horas respecto de lo que muestra el backend.
+process.env.TZ = process.env.APP_TIMEZONE || 'America/Argentina/Cordoba'
+const { sessionOffset } = require('../../src/shared/utils/timezone')
+
+const createPool = () => {
+  const pool = mysql.createPool({
+    host:            process.env.DB_HOST,
+    port:            parseInt(process.env.DB_PORT || '3306', 10),
+    user:            process.env.DB_USER,
+    password:        process.env.DB_PASSWORD,
+    database:        process.env.DB_NAME,
+    timezone:        'local',
+    connectionLimit: 2
+  })
+  pool.on('connection', (connection) => {
+    connection.query('SET time_zone = ?', [sessionOffset()])
+  })
+  return pool
+}
 
 // ═════════════════════════════════════════════════════════
 // 1. CARGA DEL CONTEXTO REAL (recorridos, barrios, cronogramas)

@@ -2,6 +2,17 @@
 
 require('dotenv').config()
 
+// ── Zona horaria ─────────────────────────────────────────
+// Todo el sistema trabaja en la hora de Villa María. Antes se mezclaban
+// tres relojes: Node (hora local del equipo), MySQL (la zona de su
+// servidor, que en Linux o Docker suele ser UTC) y fechas calculadas en
+// UTC con toISOString(). Resultado: después de las 21 h "hoy" era
+// mañana y el turno noche quedaba con la fecha corrida.
+// Se fija acá, antes de que se cree cualquier fecha, para que el
+// servidor se comporte igual en Windows, Linux o un contenedor.
+// La sesión de MySQL usa el mismo desfase (ver config/db.js).
+process.env.TZ = process.env.APP_TIMEZONE || 'America/Argentina/Cordoba'
+
 const required = [
   'PORT',
   'NODE_ENV',
@@ -21,6 +32,21 @@ const missing = required.filter(key => !process.env[key])
 if (missing.length > 0) {
   console.error(`❌ Variables de entorno faltantes: ${missing.join(', ')}`)
   process.exit(1)
+}
+
+// Los secretos cortos se pueden adivinar: con JWT_SECRET cualquiera
+// puede firmar tokens válidos, y TOTP_ENCRYPTION_KEY protege los
+// secretos del 2FA guardados en la base. Mínimo 32 caracteres
+// (se generan con: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))").
+// En producción el servidor no arranca; en desarrollo solo avisa.
+const weak = ['JWT_SECRET', 'TOTP_ENCRYPTION_KEY'].filter(key => process.env[key].length < 32)
+if (weak.length > 0) {
+  const text = `Secretos demasiado cortos (mínimo 32 caracteres): ${weak.join(', ')}`
+  if (process.env.NODE_ENV === 'production') {
+    console.error(`❌ ${text}`)
+    process.exit(1)
+  }
+  console.warn(`⚠️  ${text}`)
 }
 
 module.exports = {
@@ -47,7 +73,9 @@ module.exports = {
     url: process.env.CLIENT_URL
   },
   ai: {
-    serviceUrl: process.env.AI_SERVICE_URL || 'http://localhost:8000'
+    serviceUrl: process.env.AI_SERVICE_URL || 'http://localhost:8000',
+    // Clave compartida con el servicio de IA (misma variable en los dos)
+    serviceKey: process.env.AI_SERVICE_KEY || null
   },
   // Claves VAPID para las notificaciones push. Son opcionales: sin ellas
   // el servidor arranca igual y los avisos push quedan desactivados.

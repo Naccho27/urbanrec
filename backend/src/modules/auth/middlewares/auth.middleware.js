@@ -61,6 +61,11 @@ const verifyJWT = async (req, res, next) => {
       return fail(res, 'La contraseña cambió. Inicie sesión nuevamente', 401)
     }
 
+    // Token de una sesión cerrada con logout (ver authService.revokeToken)
+    if (await authService.isRevoked(decoded)) {
+      return fail(res, 'Sesión cerrada. Inicie sesión nuevamente', 401)
+    }
+
         // ── Control de inactividad ───────────────────────────
     // El conductor queda exento mientras el GPS reporte:
     // cada punto GPS actualiza la actividad automáticamente

@@ -101,6 +101,47 @@ const requestReset = async ({ email, ip, userAgent }) => {
   return true
 }
 
+// ── Invitación a una cuenta nueva ────────────────────────
+// Cuando el operador de una empresa da de alta a un conductor, no elige
+// su contraseña (así nadie más la conoce): el conductor recibe un enlace
+// para crearla. Usa la misma tabla y la misma pantalla que la
+// recuperación de contraseña, pero el enlace vence a las 72 horas.
+const INVITE_TTL_HOURS = 72
+
+const sendInvitation = async ({ user, invitedBy, ip }) => {
+  // Una invitación nueva invalida las anteriores que no se usaron
+  await pool.execute(
+    'UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
+    [user.id]
+  )
+
+  const token = authService.generateEmailToken()
+  await pool.execute(
+    `INSERT INTO password_resets (user_id, token_hash, expires_at, requested_ip)
+     VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? HOUR), ?)`,
+    [user.id, hashToken(token), INVITE_TTL_HOURS, ip || null]
+  )
+
+  const link = `${client.url}/restablecer-contrasena?token=${token}&invitacion=1`
+  await emailService.sendEmail({
+    to:      user.email,
+    subject: 'Tu cuenta en UrbanRec',
+    text:
+      `Hola ${user.name}:\n\n` +
+      `${invitedBy} te dio de alta como conductor en UrbanRec, el sistema de recolección de residuos de Villa María.\n` +
+      `Para empezar, elegí tu contraseña en este enlace (vence en ${INVITE_TTL_HOURS} horas y sirve una sola vez):\n\n` +
+      `${link}\n\n` +
+      `Si no esperabas este mensaje, ignoralo.`,
+    html:
+      `<p>Hola ${escapeHtml(user.name)}:</p>` +
+      `<p>${escapeHtml(invitedBy)} te dio de alta como conductor en UrbanRec, el sistema de recolección de residuos de Villa María.</p>` +
+      `<p><a href="${link}">Elegir mi contraseña</a></p>` +
+      `<p>El enlace vence en ${INVITE_TTL_HOURS} horas y sirve una sola vez.</p>` +
+      `<p>Si no esperabas este mensaje, ignoralo.</p>`
+  })
+  return true
+}
+
 // Aviso por mail de que la contraseña cambió: si no fue el dueño de la
 // cuenta, se entera enseguida
 const sendChangedNotice = (user) => emailService.sendEmail({
@@ -126,6 +167,9 @@ const savePassword = async (executor, userId, newPassword) => {
     'UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?',
     [passwordHash, new Date(), userId]
   )
+  // Las conexiones en tiempo real abiertas con la contraseña anterior se
+  // cierran; la sesión actual (cambio desde la app) se reconecta sola
+  require('../../../socket/rooms').disconnectUser(userId)
 }
 
 // ── 2. Usar el enlace ────────────────────────────────────
@@ -230,6 +274,8 @@ const changePassword = async ({ userId, currentPassword, newPassword, ip, userAg
 }
 
 module.exports = {
+  sendInvitation,
+  INVITE_TTL_HOURS,
   requestReset,
   resetPassword,
   changePassword,

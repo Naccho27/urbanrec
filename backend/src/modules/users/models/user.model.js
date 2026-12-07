@@ -4,7 +4,9 @@ const pool = require('../../../config/db')
 
 // Obtiene todos los usuarios con filtros opcionales
 // El admin ve todos, el municipal ve solo conductores y operadores
-const findAll = async ({ role, company_id, is_active } = {}) => {
+// include_deleted: también los dados de baja (para que el operador
+// pueda ver y reactivar a un conductor desactivado)
+const findAll = async ({ role, company_id, is_active, include_deleted = false } = {}) => {
   let query = `
     SELECT
       u.id,
@@ -19,11 +21,12 @@ const findAll = async ({ role, company_id, is_active } = {}) => {
       u.license_expiry,
       u.totp_enabled,
       u.is_active,
+      u.password_changed_at IS NOT NULL AS account_activated,
       u.created_at,
       c.name AS company_name
     FROM users u
     LEFT JOIN companies c ON c.id = u.company_id
-    WHERE u.deleted_at IS NULL
+    WHERE ${include_deleted ? '1 = 1' : 'u.deleted_at IS NULL'}
   `
   const params = []
 
@@ -49,7 +52,9 @@ const findAll = async ({ role, company_id, is_active } = {}) => {
 }
 
 // Busca un usuario por ID con datos de empresa
-const findById = async (id) => {
+// includeDeleted: también si está dado de baja (para poder reactivarlo;
+// antes la reactivación respondía siempre 404)
+const findById = async (id, { includeDeleted = false } = {}) => {
   const [rows] = await pool.execute(
     `SELECT
       u.id,
@@ -70,7 +75,7 @@ const findById = async (id) => {
     FROM users u
     LEFT JOIN companies c ON c.id = u.company_id
     WHERE u.id = ?
-    AND u.deleted_at IS NULL
+    ${includeDeleted ? '' : 'AND u.deleted_at IS NULL'}
     LIMIT 1`,
     [id]
   )

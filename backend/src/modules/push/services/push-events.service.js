@@ -111,13 +111,34 @@ const onZoneVisited = async (executionId, zoneId) => {
   }
 }
 
+// Datos fijos de cada salida en curso (recorrido, tipo de residuo y
+// barrios) en memoria por 5 minutos: llega un punto por minuto y no
+// cambian durante la salida. Antes eran dos consultas por punto.
+const POSITION_CONTEXT_TTL_MS = 5 * 60 * 1000
+const positionContextCache = new Map()
+
+const getPositionContext = async (executionId) => {
+  const cached = positionContextCache.get(executionId)
+  if (cached && cached.expires > Date.now()) return cached
+  const context = await publicModel.findExecutionContext(executionId)
+  if (!context) return null
+  const progress = await publicModel.findRouteProgress(executionId, context.collection_route_id)
+  const entry = { context, zoneIds: progress.map(z => z.id), expires: Date.now() + POSITION_CONTEXT_TTL_MS }
+  positionContextCache.set(executionId, entry)
+  // Limpieza: se descartan las salidas vencidas para que el mapa no crezca
+  for (const [id, value] of positionContextCache) {
+    if (value.expires <= Date.now()) positionContextCache.delete(id)
+  }
+  return entry
+}
+
 // Posición del camión para el mapa público de cada barrio del recorrido.
 // Solo recorrido, tipo de residuo y coordenadas: nada del conductor.
 const onGpsPoint = async (executionId, { latitude, longitude, timestamp }) => {
   try {
-    const context = await publicModel.findExecutionContext(executionId)
-    if (!context) return
-    const progress = await publicModel.findRouteProgress(executionId, context.collection_route_id)
+    const entry = await getPositionContext(executionId)
+    if (!entry) return
+    const { context } = entry
     const position = {
       route_name: context.route_name,
       waste_type: context.waste_type,
@@ -125,13 +146,14 @@ const onGpsPoint = async (executionId, { latitude, longitude, timestamp }) => {
       longitude,
       timestamp
     }
-    for (const zone of progress) emitToZone(zone.id, 'truck:position', { zone_id: zone.id, ...position })
+    for (const zoneId of entry.zoneIds) emitToZone(zoneId, 'truck:position', { zone_id: zoneId, ...position })
   } catch (err) {
     logger.error(`Posición pública del recorrido ${executionId}: ${err.message}`)
   }
 }
 
 module.exports = {
+  positionContextCache,
   onExecutionStarted,
   onZoneVisited,
   onGpsPoint,

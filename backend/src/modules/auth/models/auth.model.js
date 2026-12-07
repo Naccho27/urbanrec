@@ -63,7 +63,27 @@ const registerLoginAttempt = async ({ email, success, ip_address, user_agent }) 
   )
 }
 
+// Intentos fallidos de una cuenta en los últimos minutos, contados desde
+// el último ingreso exitoso (un login correcto reinicia el contador).
+// Cuenta tanto contraseñas como códigos 2FA incorrectos.
+const countRecentFailures = async (email, minutes) => {
+  const [[row]] = await pool.execute(
+    `SELECT COUNT(*) AS total
+     FROM login_attempts
+     WHERE email = ?
+     AND success = FALSE
+     AND attempted_at >= DATE_SUB(NOW(), INTERVAL ? MINUTE)
+     AND attempted_at > COALESCE(
+       (SELECT MAX(s.attempted_at) FROM login_attempts s WHERE s.email = ? AND s.success = TRUE),
+       '1970-01-01'
+     )`,
+    [email, minutes, email]
+  )
+  return Number(row.total)
+}
+
 module.exports = {
+  countRecentFailures,
   findByEmail,
   findById,
   registerLoginAttempt

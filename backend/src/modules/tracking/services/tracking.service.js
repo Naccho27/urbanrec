@@ -1,5 +1,6 @@
 'use strict'
 
+const { ymd, isoDay, parseYmd, DAY_NAMES } = require('../../../shared/utils/schedule-format')
 const trackingModel   = require('../models/tracking.model')
 const routeModel      = require('../../collection-routes/models/collection-route.model')
 const scheduleModel   = require('../../schedules/models/schedule.model')
@@ -38,6 +39,34 @@ const createExecution = async (data, requestingUser) => {
     throw Object.assign(new Error('Sin acceso a este cronograma'), { statusCode: 403 })
   }
 
+  // La fecha tiene que ser un día de servicio de ese cronograma: si no,
+  // quedaban salidas en días sin recolección que ensuciaban el
+  // cumplimiento y los reclamos. Para un servicio extraordinario (por
+  // ejemplo, la recuperación después de un feriado) el municipio carga
+  // un cronograma específico para ese día.
+  const executionDate = data.execution_date || ymd(new Date())
+  const validFrom  = schedule.valid_from  instanceof Date ? ymd(schedule.valid_from)  : schedule.valid_from
+  const validUntil = schedule.valid_until instanceof Date ? ymd(schedule.valid_until) : schedule.valid_until
+  if (!schedule.is_active || executionDate < validFrom || (validUntil && executionDate > validUntil)) {
+    throw Object.assign(new Error('El cronograma no está vigente en esa fecha'), { statusCode: 400 })
+  }
+  if (!schedule.week_days.includes(isoDay(parseYmd(executionDate)))) {
+    throw Object.assign(
+      new Error(`Ese cronograma no tiene servicio los ${DAY_NAMES[isoDay(parseYmd(executionDate))].toLowerCase()}`),
+      { statusCode: 400 }
+    )
+  }
+
+  // Una sola salida por cronograma y día (también lo asegura un índice
+  // único en la base, migración 022)
+  const existing = await trackingModel.findExecutionBySchedule(data.schedule_id, executionDate)
+  if (existing) {
+    throw Object.assign(
+      new Error(`Ya existe la salida #${existing.id} para ese cronograma ese día`),
+      { statusCode: 409, data: { execution_id: existing.id, status: existing.status } }
+    )
+  }
+
   // El total de zonas se calcula del recorrido, no se recibe del cliente.
   // Antes venía en el body y un valor incorrecto rompía el cálculo de
   // completitud (zones_visited / zones_total). Ahora es la cantidad real
@@ -63,14 +92,25 @@ const createExecution = async (data, requestingUser) => {
     }
   }
 
-  const id = await trackingModel.createExecution({
-    schedule_id:         data.schedule_id,
-    collection_route_id: schedule.collection_route_id,
-    company_id:          schedule.company_id,
-    conductor_id:        data.conductor_id || null,
-    execution_date:      data.execution_date || new Date().toISOString().split('T')[0],
-    zones_total:         routeZones.length
-  })
+  let id
+  try {
+    id = await trackingModel.createExecution({
+      schedule_id:         data.schedule_id,
+      collection_route_id: schedule.collection_route_id,
+      company_id:          schedule.company_id,
+      conductor_id:        data.conductor_id || null,
+      // Hoy en hora local (antes en UTC: la salida del turno noche creada
+      // después de las 21 h quedaba con la fecha del día siguiente)
+      execution_date:      executionDate,
+      zones_total:         routeZones.length
+    })
+  } catch (err) {
+    // Dos pedidos al mismo tiempo: el segundo choca con el índice único
+    if (err.code === 'ER_DUP_ENTRY') {
+      throw Object.assign(new Error('Ya existe una salida para ese cronograma ese día'), { statusCode: 409 })
+    }
+    throw err
+  }
 
   // Asignación de conductor: es la acción principal del operador de
   // empresa y el documento exige que quede registrada
@@ -82,7 +122,7 @@ const createExecution = async (data, requestingUser) => {
     new_values: {
       schedule_id:    data.schedule_id,
       conductor_id:   data.conductor_id || null,
-      execution_date: data.execution_date || null
+      execution_date: executionDate
     }
   })
 
@@ -300,14 +340,30 @@ const recordGpsPoint = async (data, conductorId) => {
   pushEvents.onGpsPoint(execution_id, { latitude, longitude, timestamp: new Date() })
 
   // Evaluar proximidad a zonas para confirmación automática
-  await evaluateZoneProximity(execution_id, conductorId, latitude, longitude)
+  // (se le pasa la ejecución que ya se leyó, para no consultarla otra vez)
+  await evaluateZoneProximity(execution_id, conductorId, latitude, longitude, execution)
 
   return { saved: true }
 }
 
+// Barrios de cada recorrido en memoria por 5 minutos. Llega un punto GPS
+// por minuto por camión y los barrios de un recorrido no cambian durante
+// la salida: no hace falta pedirlos a la base cada vez. Si el municipio
+// edita un recorrido, el cambio se toma en 5 minutos como máximo.
+const ROUTE_ZONES_TTL_MS = 5 * 60 * 1000
+const routeZonesCache = new Map()
+
+const getRouteZones = async (routeId) => {
+  const cached = routeZonesCache.get(routeId)
+  if (cached && cached.expires > Date.now()) return cached.zones
+  const zones = await routeModel.getZones(routeId)
+  routeZonesCache.set(routeId, { zones, expires: Date.now() + ROUTE_ZONES_TTL_MS })
+  return zones
+}
+
 // Evalúa si el camión está dentro del radio de alguna zona del recorrido.
 // Si estuvo suficiente tiempo cerca, la confirma como visitada.
-const evaluateZoneProximity = async (executionId, conductorId, lat, lng) => {
+const evaluateZoneProximity = async (executionId, conductorId, lat, lng, knownExecution = null) => {
   try {
     // Parámetros configurables desde system_settings
     const radiusMeters = await settingsService.get('gps_proximity_radius_meters') || 75
@@ -317,18 +373,21 @@ const evaluateZoneProximity = async (executionId, conductorId, lat, lng) => {
     // Puntos necesarios dentro del radio para confirmar la visita
     const pointsNeeded = Math.ceil(confirmSec / intervalSec)
 
-    const execution = await trackingModel.findExecutionById(executionId)
+    const execution = knownExecution || await trackingModel.findExecutionById(executionId)
 
     // Zonas que cubre este recorrido, en orden de visita.
     // La versión anterior unía por waste_type_id, lo que devolvía todas
     // las zonas que compartían tipo de residuo: con los 38 barrios
     // cargados, eso significaba evaluar la ciudad entera en cada punto GPS
     // y permitía confirmar zonas que el recorrido ni siquiera cubre.
-    const zoneRows = await routeModel.getZones(execution.collection_route_id)
+    const zoneRows = await getRouteZones(execution.collection_route_id)
+
+    // Barrios ya visitados en una sola consulta (antes era una consulta
+    // por cada barrio del recorrido, en cada punto GPS)
+    const visited = new Set((await trackingModel.findZoneVisits(executionId)).map(v => Number(v.zone_id)))
 
     for (const zone of zoneRows) {
-      const alreadyVisited = await trackingModel.zoneAlreadyVisited(executionId, zone.id)
-      if (alreadyVisited) continue
+      if (visited.has(zone.id)) continue
 
       const distanceM = haversineDistance(lat, lng, zone.center_lat, zone.center_lng)
 
@@ -363,11 +422,11 @@ const evaluateZoneProximity = async (executionId, conductorId, lat, lng) => {
           pushEvents.onZoneVisited(executionId, zone.id)
 
           // Recalcular el porcentaje de completitud
-          const visits = await trackingModel.findZoneVisits(executionId)
+          visited.add(zone.id)
           if (execution.zones_total) {
-            const pct = Math.min((visits.length / execution.zones_total) * 100, 100).toFixed(2)
+            const pct = Math.min((visited.size / execution.zones_total) * 100, 100).toFixed(2)
             await trackingModel.updateExecutionStatus(executionId, execution.status, {
-              zones_visited:  visits.length,
+              zones_visited:  visited.size,
               completion_pct: parseFloat(pct)
             })
           }

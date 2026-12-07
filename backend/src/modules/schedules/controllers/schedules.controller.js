@@ -1,5 +1,6 @@
 'use strict'
 
+const { ymd } = require('../../../shared/utils/schedule-format')
 const schedulesService = require('../services/schedules.service')
 const { ok }           = require('../../../shared/utils/responses')
 
@@ -25,7 +26,9 @@ const getById = async (req, res) => {
 // Retorna los cronogramas vigentes para una fecha
 // El conductor lo usa para ver sus recorridos del día
 const getForDate = async (req, res) => {
-  const date = req.query.date || new Date().toISOString().split('T')[0]
+  // Hoy en hora local: con toISOString() (UTC), después de las 21 h
+  // el conductor del turno noche veía los cronogramas del día siguiente
+  const date = req.query.date || ymd(new Date())
   const schedules = await schedulesService.getForDate(date, req.user)
   return ok(res, { schedules, date, total: schedules.length })
 }

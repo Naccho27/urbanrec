@@ -7,6 +7,7 @@ const socketManager  = require('./socket/index')
 const alertsService  = require('./modules/notifications/services/alerts.service')
 const registrationService = require('./modules/auth/services/registration.service')
 const pushReminders  = require('./modules/push/services/push-reminders.service')
+const startupChecks  = require('./modules/auth/services/startup-checks')
 
 // Crear servidor HTTP a partir de la app Express
 // Socket.IO necesita el httpServer, no la app directamente
@@ -16,19 +17,30 @@ const httpServer = http.createServer(app)
 socketManager.init(httpServer)
 
 // Iniciar servidor
-httpServer.listen(server.port, () => {
-  console.log(`🚀 Servidor corriendo en http://localhost:${server.port}`)
-  console.log(`📦 Entorno: ${server.env}`)
-  console.log(`🔌 Socket.IO activo`)
+// Antes de escuchar se corren los controles de seguridad: en producción
+// no arranca si el administrador conserva la contraseña de la migración
+startupChecks.checkSeedAdmin()
+  .then((safe) => {
+    if (!safe) process.exit(1)
 
-  // Alertas automáticas por reglas de negocio (demoras, GPS, licencias…)
-  // Se inician después de levantar Socket.IO porque avisan en tiempo real
-  alertsService.startScheduler()
-  console.log(`⏰ Alertas automáticas activas`)
+  httpServer.listen(server.port, () => {
+    console.log(`🚀 Servidor corriendo en http://localhost:${server.port}`)
+    console.log(`📦 Entorno: ${server.env}`)
+    console.log(`🔌 Socket.IO activo`)
 
-  // Borra cada 6 horas las cuentas de ciudadano que no se confirmaron en 7 días
-  registrationService.startCleanup()
+    // Alertas automáticas por reglas de negocio (demoras, GPS, licencias…)
+    // Se inician después de levantar Socket.IO porque avisan en tiempo real
+    alertsService.startScheduler()
+    console.log(`⏰ Alertas automáticas activas`)
 
-  // Recordatorio push "Ya podés sacar los residuos" (si hay claves VAPID)
-  pushReminders.startScheduler()
-})
+    // Borra cada 6 horas las cuentas de ciudadano que no se confirmaron en 7 días
+    registrationService.startCleanup()
+
+    // Recordatorio push "Ya podés sacar los residuos" (si hay claves VAPID)
+    pushReminders.startScheduler()
+  })
+  })
+  .catch((err) => {
+    console.error('❌ No se pudieron correr los controles de inicio:', err.message)
+    process.exit(1)
+  })

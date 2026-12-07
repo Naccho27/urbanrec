@@ -62,12 +62,19 @@ const del = async (key) => {
 const invalidatePattern = async (pattern) => {
   if (!isRedisAvailable()) return false
 
+  // SCAN en vez de KEYS: KEYS recorre todas las claves de una sola vez y
+  // bloquea Redis mientras tanto (ahora también hay claves de sesiones
+  // revocadas y de actividad); SCAN recorre de a tandas sin bloquear
   try {
-    const keys = await redis.keys(pattern)
-    if (keys.length > 0) {
-      await redis.del(...keys)
-      logger.info(`Cache invalidado: ${keys.length} claves con patrón ${pattern}`)
+    let total = 0
+    const stream = redis.scanStream({ match: pattern, count: 200 })
+    for await (const keys of stream) {
+      if (keys.length > 0) {
+        await redis.del(...keys)
+        total += keys.length
+      }
     }
+    if (total > 0) logger.info(`Cache invalidado: ${total} claves con patrón ${pattern}`)
     return true
   } catch (err) {
     logger.warn(`Cache invalidate error [${pattern}]: ${err.message}`)

@@ -123,9 +123,15 @@ const changePasswordRules = [
   strongPassword('newPassword')
 ]
 
+// El refresh token llega en la cookie httpOnly (el navegador la manda
+// sola) o en el body (Postman). Antes se exigía en el body: como el
+// frontend no puede leer una cookie httpOnly, nunca hubiera podido
+// renovar la sesión.
 const refreshTokenRules = [
-  body('refreshToken')
-    .notEmpty().withMessage('El refresh token es requerido')
+  body('refreshToken').custom((value, { req }) => {
+    if (!value && !req.cookies?.refreshToken) throw new Error('El refresh token es requerido')
+    return true
+  })
 ]
 
 module.exports = {
