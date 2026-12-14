@@ -1,15 +1,20 @@
 'use strict'
 
 const aiService = require('../services/ai.service')
-const { ok }    = require('../../../shared/utils/responses')
+const { ok, fail } = require('../../../shared/utils/responses')
 
 // POST /api/v1/ai/optimize/:routeId
+// Si el orden actual ya es el mejor no se crea sugerencia (200 con
+// suggestion: null y el resultado del análisis)
 const optimize = async (req, res) => {
-  const suggestion = await aiService.optimizeRoute(
+  const { suggestion, result } = await aiService.optimizeRoute(
     req.params.routeId,
     req.user.id
   )
-  return ok(res, { suggestion }, 'Análisis de optimización generado', 201)
+  if (!suggestion) {
+    return ok(res, { suggestion: null, result }, result.summary)
+  }
+  return ok(res, { suggestion, result }, 'Sugerencia de orden generada', 201)
 }
 
 // POST /api/v1/ai/predict/:zoneId
@@ -37,7 +42,8 @@ const getSuggestions = async (req, res) => {
 const getSuggestionById = async (req, res) => {
   const suggestion = await aiService.getSuggestionById(req.params.id)
   if (!suggestion) {
-    return ok(res, null, 'Sugerencia no encontrada')
+    // Antes respondía 200 con data null
+    return fail(res, 'Sugerencia no encontrada', 404)
   }
   return ok(res, { suggestion })
 }
@@ -51,7 +57,9 @@ const review = async (req, res) => {
   )
   return ok(res, { suggestion },
     req.body.status === 'approved'
-      ? 'Sugerencia aprobada correctamente'
+      ? (suggestion.type === 'route_optimization'
+          ? 'Sugerencia aprobada: el recorrido ya usa el orden nuevo'
+          : 'Sugerencia aprobada correctamente')
       : 'Sugerencia rechazada'
   )
 }

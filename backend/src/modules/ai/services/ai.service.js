@@ -17,65 +17,49 @@ const aiClient = axios.create({
   }
 })
 
-// ── Optimización de rutas (OR-Tools VRP) ─────────────────
-// Recibe los recorridos actuales y devuelve sugerencias
-// de rutas más eficientes
+// ── Optimización del orden de barrios (OR-Tools) ──────────
+// Manda al servicio de IA los barrios del recorrido en su orden actual
+// (con el centro de cada uno), el punto de salida y el de descarga. El
+// servicio busca con OR-Tools el orden que acorta el camino entre barrios
+// y devuelve el ahorro calculado (ver ai-service/routers/optimize.py).
+// Si no hay mejora no se guarda nada: no hay nada que aprobar.
+// La sugerencia nunca se aplica sola: ver reviewSuggestion.
 const optimizeRoute = async (collection_route_id, requestingUserId) => {
-  // Obtener datos del recorrido y sus zonas
   const [routeRows] = await pool.execute(
-    `SELECT
-      cr.id, cr.name, cr.geojson, cr.distance_km, cr.duration_min,
-      cr.waste_type_id,
-      COUNT(rz.zone_id) AS zones_count,
-      AVG(z.center_lat) AS avg_lat,
-      AVG(z.center_lng) AS avg_lng
-     FROM collection_routes cr
-     LEFT JOIN route_zones rz ON rz.collection_route_id = cr.id
-     LEFT JOIN zones z        ON z.id = rz.zone_id
-     WHERE cr.id = ? AND cr.is_active = TRUE
-     GROUP BY cr.id`,
+    'SELECT id, name FROM collection_routes WHERE id = ? AND is_active = TRUE',
     [collection_route_id]
   )
-
   if (!routeRows[0]) {
     const err = new Error('Recorrido no encontrado')
     err.statusCode = 404
     throw err
   }
-
   const route = routeRows[0]
 
-  // Obtener historial de ejecuciones para contexto
-  const [execRows] = await pool.execute(
-    `SELECT
-      AVG(completion_pct)     AS avg_completion,
-      AVG(TIMESTAMPDIFF(MINUTE, started_at, completed_at)) AS avg_duration,
-      AVG(distance_covered_km) AS avg_distance,
-      COUNT(*) AS total_executions
-     FROM route_executions
-     WHERE collection_route_id = ?
-     AND status IN ('completed', 'with_issues')`,
-    [collection_route_id]
-  )
-
-    const input_data = {
-    route: {
-      id:           route.id,
-      name:         route.name,
-      geojson:      route.geojson,
-      distance_km:  route.distance_km,
-      duration_min: route.duration_min
-    },
-    zone: {
-      name:       `${route.zones_count} zonas`,
-      center_lat: parseFloat(route.avg_lat),
-      center_lng: parseFloat(route.avg_lng),
-      geojson:    null
-    },
-    historical: execRows[0]
+  const zones = await findRouteOrder(pool, collection_route_id)
+  if (zones.length < 2) {
+    const err = new Error('El recorrido necesita al menos 2 barrios para optimizar el orden')
+    err.statusCode = 400
+    throw err
   }
 
-  // Llamar al microservicio Python
+  const settingsService = require('../../settings/services/settings.service')
+  const start = await settingsService.get('route_start_point')
+  const end   = await settingsService.get('route_end_point')
+
+  const input_data = {
+    route_id:   route.id,
+    route_name: route.name,
+    zones: zones.map(z => ({
+      id:   z.id,
+      name: z.name,
+      lat:  Number(z.center_lat),
+      lng:  Number(z.center_lng)
+    })),
+    start: start || null,
+    end:   end   || null
+  }
+
   let output_data
   try {
     const response = await aiClient.post('/optimize', input_data)
@@ -87,7 +71,10 @@ const optimizeRoute = async (collection_route_id, requestingUserId) => {
     throw aiErr
   }
 
-  // Guardar la sugerencia en la DB
+  if (!output_data.changed) {
+    return { suggestion: null, result: output_data }
+  }
+
   const [result] = await pool.execute(
     `INSERT INTO ai_suggestions
       (type, collection_route_id, input_data, output_data, summary,
@@ -97,17 +84,33 @@ const optimizeRoute = async (collection_route_id, requestingUserId) => {
       collection_route_id,
       JSON.stringify(input_data),
       JSON.stringify(output_data),
-      output_data.summary || 'Análisis de optimización de ruta completado',
-      output_data.estimated_savings_km  || null,
-      output_data.estimated_savings_min || null
+      output_data.summary,
+      output_data.estimated_savings_km,
+      output_data.estimated_savings_min ?? null
     ]
   )
 
-  return getSuggestionById(result.insertId)
+  return { suggestion: await getSuggestionById(result.insertId), result: output_data }
 }
 
-// ── Predicción de demanda (scikit-learn) ──────────────────
-// Analiza patrones históricos por zona y predice variaciones
+// Barrios activos del recorrido en su orden de visita, con su centro.
+// Recibe la conexión para poder usarse dentro de una transacción.
+const findRouteOrder = async (db, routeId, { lock = false } = {}) => {
+  const [rows] = await db.execute(
+    `SELECT z.id, z.name, z.center_lat, z.center_lng, rz.visit_order
+     FROM route_zones rz
+     INNER JOIN zones z ON z.id = rz.zone_id AND z.is_active = TRUE
+     WHERE rz.collection_route_id = ?
+     ORDER BY rz.visit_order ASC, z.id ASC${lock ? ' FOR UPDATE' : ''}`,
+    [routeId]
+  )
+  return rows
+}
+
+// ── Índice de carga por barrio (estadística descriptiva) ──
+// Analiza el historial del barrio por día y turno (ver
+// ai-service/routers/predict.py). No usa scikit-learn: un modelo de
+// regresión necesita más historial real del que hay.
 const predictDemand = async (zone_id, requestingUserId) => {
   // Obtener datos históricos de la zona
   const [zoneRows] = await pool.execute(
@@ -241,7 +244,17 @@ const getSuggestionById = async (id) => {
   return rows[0] || null
 }
 
-// El operador municipal aprueba o rechaza una sugerencia
+const parseJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v)
+
+const sameOrder = (a, b) => a.length === b.length && a.every((id, i) => id === b[i])
+
+// El operador municipal aprueba o rechaza una sugerencia.
+// Aprobar una optimización APLICA el orden sugerido al recorrido (antes
+// solo cambiaba el estado y el recorrido seguía igual). Todo en una
+// transacción: el orden nuevo y el estado de la sugerencia se guardan
+// juntos o no se guarda nada. Si el recorrido cambió desde que se generó
+// la sugerencia (otros barrios u otro orden), no se aplica: 409, hay que
+// generar una nueva.
 const reviewSuggestion = async (id, { status, review_notes }, requestingUser) => {
   const suggestion = await getSuggestionById(id)
   if (!suggestion) {
@@ -260,12 +273,64 @@ const reviewSuggestion = async (id, { status, review_notes }, requestingUser) =>
     throw err
   }
 
-  await pool.execute(
-    `UPDATE ai_suggestions
-     SET status = ?, reviewed_by = ?, reviewed_at = NOW(), review_notes = ?
-     WHERE id = ?`,
-    [status, requestingUser.id, review_notes || null, id]
-  )
+  const applies = status === 'approved' && suggestion.type === 'route_optimization'
+  let applied = null
+
+  const conn = await pool.getConnection()
+  try {
+    await conn.beginTransaction()
+
+    if (applies) {
+      const output   = parseJson(suggestion.output_data)
+      // Las sugerencias de la versión anterior (heurística sin OR-Tools)
+      // no traen un orden para aplicar
+      if (!Array.isArray(output.suggested_order)) {
+        const err = new Error('Esta sugerencia es de la versión anterior y no trae un orden para aplicar. Rechazala y generá una nueva')
+        err.statusCode = 409
+        throw err
+      }
+      const routeId  = suggestion.collection_route_id
+      const current  = (await findRouteOrder(conn, routeId, { lock: true })).map(z => z.id)
+      const expected = output.current_order || []
+      const proposed = output.suggested_order || []
+
+      if (!sameOrder(current, expected) || !sameOrder([...proposed].sort(), [...current].sort())) {
+        const err = new Error('El recorrido cambió desde que se generó la sugerencia. Generá una nueva')
+        err.statusCode = 409
+        throw err
+      }
+
+      // visit_order nuevo: 1, 2, 3... en el orden sugerido
+      for (const [i, zoneId] of proposed.entries()) {
+        await conn.execute(
+          'UPDATE route_zones SET visit_order = ? WHERE collection_route_id = ? AND zone_id = ?',
+          [i + 1, routeId, zoneId]
+        )
+      }
+      applied = { collection_route_id: routeId, old_order: current, new_order: proposed }
+    }
+
+    // El WHERE status = 'pending' evita que dos revisiones simultáneas
+    // apliquen la misma sugerencia
+    const [upd] = await conn.execute(
+      `UPDATE ai_suggestions
+       SET status = ?, reviewed_by = ?, reviewed_at = NOW(), review_notes = ?
+       WHERE id = ? AND status = 'pending'`,
+      [status, requestingUser.id, review_notes || null, id]
+    )
+    if (upd.affectedRows === 0) {
+      const err = new Error('Esta sugerencia ya fue revisada')
+      err.statusCode = 400
+      throw err
+    }
+
+    await conn.commit()
+  } catch (err) {
+    await conn.rollback()
+    throw err
+  } finally {
+    conn.release()
+  }
 
   // Registrar en auditoría
   const auditService = require('../../audit/services/audit.service')
@@ -276,9 +341,15 @@ const reviewSuggestion = async (id, { status, review_notes }, requestingUser) =>
       : auditService.ACTIONS.REJECT_AI,
     entity:     auditService.ENTITIES.AI_SUGGESTION,
     entity_id:  parseInt(id),
-    old_values: { status: 'pending' },
-    new_values: { status, review_notes }
+    old_values: { status: 'pending', ...(applied && { visit_order: applied.old_order }) },
+    new_values: { status, review_notes, ...(applied && { visit_order: applied.new_order }) }
   })
+
+  // Orden nuevo: el conductor con una salida abierta recibe route:updated,
+  // la detección GPS toma el orden nuevo y se borra la caché pública
+  if (applied) {
+    await require('../../tracking/services/tracking.service').notifyRouteChanged(applied.collection_route_id)
+  }
 
   return getSuggestionById(id)
 }
@@ -288,5 +359,6 @@ module.exports = {
   predictDemand,
   getSuggestions,
   getSuggestionById,
-  reviewSuggestion
+  reviewSuggestion,
+  findRouteOrder
 }

@@ -1011,9 +1011,29 @@ const printSummary = (sim, ctx) => {
 // ═════════════════════════════════════════════════════════
 // MAIN
 // ═════════════════════════════════════════════════════════
+// La salida y la descarga salen de los ajustes del sistema (migración
+// 024), así el rastro GPS simulado y la optimización de OR-Tools usan los
+// mismos puntos. Si todavía no existen, quedan los de scenario.js.
+const loadRoutePoints = async (pool) => {
+  const [rows] = await pool.query(
+    "SELECT `key`, value FROM system_settings WHERE `key` IN ('route_start_point', 'route_end_point')"
+  )
+  for (const { key, value } of rows) {
+    try {
+      const { lat, lng } = JSON.parse(value)
+      const place = { lat: Number(lat), lng: Number(lng) }
+      if (key === 'route_start_point') S.PLACES.base = place
+      if (key === 'route_end_point')   S.PLACES.disposal = place
+    } catch {
+      // valor roto: se usan los de scenario.js
+    }
+  }
+}
+
 const main = async () => {
   const pool = createPool()
   try {
+    await loadRoutePoints(pool)
     if (flag('clean')) {
       await clean(pool)
       return

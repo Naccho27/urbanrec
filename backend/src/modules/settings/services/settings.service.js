@@ -10,6 +10,42 @@ const logger        = require('../../../shared/utils/logger')
 // entre reinicios del servidor y compartido si hay múltiples instancias
 const SETTINGS_TTL = 7200
 
+// Parámetros que son un punto del mapa: { name, lat, lng }
+// (salida y descarga de los recorridos, ver migración 024)
+const POINT_KEYS = ['route_start_point', 'route_end_point']
+
+const badRequest = (message) => Object.assign(new Error(message), { statusCode: 400 })
+
+// Un parámetro JSON mal escrito rompía la lectura (JSON.parse) en cada
+// consulta que lo usara: se valida antes de guardarlo.
+// Devuelve el texto que se guarda en la base.
+const normalizeJson = (key, value) => {
+  let parsed = value
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value)
+    } catch {
+      throw badRequest(`El parámetro '${key}' debe ser un JSON válido`)
+    }
+  }
+
+  if (POINT_KEYS.includes(key)) {
+    const { name, lat, lng } = parsed || {}
+    const latN = Number(lat)
+    const lngN = Number(lng)
+    if (typeof name !== 'string' || !name.trim() || name.length > 100) {
+      throw badRequest(`'${key}' necesita un nombre (hasta 100 caracteres)`)
+    }
+    if (!Number.isFinite(latN) || latN < -90 || latN > 90 ||
+        !Number.isFinite(lngN) || lngN < -180 || lngN > 180) {
+      throw badRequest(`'${key}' necesita latitud y longitud válidas`)
+    }
+    parsed = { name: name.trim(), lat: latN, lng: lngN }
+  }
+
+  return JSON.stringify(parsed)
+}
+
 const get = async (key) => {
   const cacheKey = `${cache.KEYS.SETTINGS}:${key}`
 
@@ -64,6 +100,8 @@ const set = async (key, value, updatedBy) => {
     throw err
   }
 
+  if (setting.type === 'json') value = normalizeJson(key, value)
+
   const updated = await settingsModel.update(key, value, updatedBy)
   if (!updated) {
     const err = new Error('No se pudo actualizar el parámetro')
@@ -80,4 +118,4 @@ const set = async (key, value, updatedBy) => {
   return settingsModel.findByKey(key)
 }
 
-module.exports = { get, getAll, set }
+module.exports = { get, getAll, set, POINT_KEYS }
