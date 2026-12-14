@@ -51,6 +51,42 @@ const findAll = async ({ is_active } = {}) => {
   }))
 }
 
+// Zonas para el mapa público y la búsqueda por dirección: solo las
+// activas y solo lo que puede ver cualquier vecino. Sin quién la creó,
+// fechas ni la descripción (que tiene observaciones operativas internas).
+const findAllPublic = async () => {
+  const [rows] = await pool.execute(
+    `SELECT
+      z.id,
+      z.name,
+      z.geojson,
+      z.center_lat,
+      z.center_lng,
+      JSON_ARRAYAGG(
+        IF(wt.id IS NOT NULL,
+          JSON_OBJECT(
+            'id',    wt.id,
+            'name',  wt.name,
+            'color', wt.color,
+            'icon',  wt.icon
+          ),
+          NULL
+        )
+      ) AS waste_types
+    FROM zones z
+    LEFT JOIN zone_waste_types zwt ON zwt.zone_id = z.id
+    LEFT JOIN waste_types wt ON wt.id = zwt.waste_type_id AND wt.is_active = TRUE
+    WHERE z.is_active = TRUE
+    GROUP BY z.id
+    ORDER BY z.name ASC`
+  )
+
+  return rows.map(row => ({
+    ...row,
+    waste_types: (row.waste_types || []).filter(wt => wt !== null)
+  }))
+}
+
 const findById = async (id) => {
   const [rows] = await pool.execute(
     `SELECT
@@ -92,33 +128,6 @@ const findById = async (id) => {
     ...rows[0],
     waste_types: (rows[0].waste_types || []).filter(wt => wt !== null)
   }
-}
-
-// Busca zonas cercanas a unas coordenadas
-// Usado cuando el ciudadano busca por dirección
-const findByCoords = async (lat, lng, radiusKm = 5) => {
-  const [rows] = await pool.execute(
-    `SELECT
-      id,
-      name,
-      description,
-      center_lat,
-      center_lng,
-      is_active,
-      -- Distancia aproximada en km usando la fórmula esférica
-      (6371 * ACOS(
-        COS(RADIANS(?)) * COS(RADIANS(center_lat)) *
-        COS(RADIANS(center_lng) - RADIANS(?)) +
-        SIN(RADIANS(?)) * SIN(RADIANS(center_lat))
-      )) AS distance_km
-    FROM zones
-    WHERE is_active = TRUE
-    HAVING distance_km <= ?
-    ORDER BY distance_km ASC
-    LIMIT 10`,
-    [lat, lng, lat, radiusKm]
-  )
-  return rows
 }
 
 const create = async ({ name, description, geojson, center_lat, center_lng, created_by }) => {
@@ -199,8 +208,8 @@ const remove = async (id) => {
 
 module.exports = {
   findAll,
+  findAllPublic,
   findById,
-  findByCoords,
   create,
   setWasteTypes,
   update,

@@ -3,7 +3,7 @@
 const zoneModel      = require('../models/zone.model')
 const wasteTypeModel = require('../../waste-types/models/waste-type.model')
 const cache          = require('../../../shared/services/cache.service')
-const { calculateCentroid, geocodeAddress } = require('../../../shared/utils/geo')
+const { calculateCentroid, geocodeAddress, findZoneForPoint } = require('../../../shared/utils/geo')
 const { ROLES } = require('../../../shared/utils/roles')
 const auditService = require('../../audit/services/audit.service')
 
@@ -38,9 +38,21 @@ const getById = async (id) => {
   return zone
 }
 
-// Busca zonas cercanas a una dirección
-// Usado por ciudadanos para saber qué zona les corresponde
-// No se cachea porque cada dirección buscada es distinta
+// Zonas para el mapa público (sin sesión): solo activas y sin datos
+// internos. Misma caché que el resto de las zonas (se invalida con
+// zones:* cuando el municipio crea, edita o desactiva una).
+const getAllPublic = async () => {
+  return cache.remember(`${cache.KEYS.ZONES}:public`, ZONES_TTL, async () => {
+    return zoneModel.findAllPublic()
+  })
+}
+
+// Busca el barrio de una dirección
+// Usado por ciudadanos para saber qué zona les corresponde.
+// La dirección se convierte en coordenadas con Nominatim (con caché, ver
+// shared/utils/geo.js) y el barrio se elige por su CONTORNO, no por el
+// centro más cercano. Si cae fuera de todos los contornos se devuelve el
+// más cercano con approximate: true, para que la pantalla lo aclare.
 const findByAddress = async (address) => {
   const coords = await geocodeAddress(address)
   if (!coords) {
@@ -49,8 +61,15 @@ const findByAddress = async (address) => {
     throw err
   }
 
-  const zones = await zoneModel.findByCoords(coords.lat, coords.lng)
-  return { coords, zones }
+  const zones = await getAllPublic()
+  const match = findZoneForPoint(coords.lat, coords.lng, zones)
+
+  return {
+    coords,
+    zone:        match ? { id: match.zone.id, name: match.zone.name } : null,
+    approximate: match ? match.approximate : false,
+    distance_m:  match?.distance_m ?? null
+  }
 }
 
 const create = async (data, requestingUser) => {
@@ -171,4 +190,4 @@ const remove = async (id, requestingUser) => {
   return { message: 'Zona desactivada correctamente' }
 }
 
-module.exports = { getAll, getById, findByAddress, create, update, remove }
+module.exports = { getAll, getAllPublic, getById, findByAddress, create, update, remove }

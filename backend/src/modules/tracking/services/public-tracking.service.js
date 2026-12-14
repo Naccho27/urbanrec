@@ -8,12 +8,14 @@
 // el camión está en camino (con la posición y una estimación de
 // llegada) o si ya pasó.
 //
-// Lo que NO muestra: conductor, empresa, velocidad ni el trazado del
-// recorrido. La posición del camión solo se ve mientras el recorrido
-// está en curso y si es reciente.
+// Lo que NO muestra: conductor, empresa ni velocidad. La posición del
+// camión solo se ve mientras el recorrido está en curso y si es reciente.
+// El trazado lo da getZoneRoute (más abajo), con sus propios resguardos.
 // ─────────────────────────────────────────────────────────
 
 const publicModel   = require('../models/public-tracking.model')
+const cache         = require('../../../shared/services/cache.service')
+const { simplifyTrack } = require('../../../shared/utils/geo')
 const scheduleModel = require('../../schedules/models/schedule.model')
 const {
   SHIFT_NAMES, hhmm, ymd, serviceStart, scheduledServices
@@ -137,10 +139,110 @@ const getZoneStatus = async (zoneId, now = new Date()) => {
   return { zone, date: today, services: items }
 }
 
+// ── Recorrido del barrio (mapa del vecino) ───────────────
+// Para cada servicio de hoy en el barrio devuelve:
+//   - los barrios del recorrido en orden, con cuáles ya se hicieron
+//   - el trazado de HOY, calle por calle, solo mientras el recorrido está
+//     en curso o en pausa (cuando termina deja de mostrarse)
+//   - el "recorrido habitual": el trazado de la última salida terminada,
+//     que el mapa dibuja punteado para mostrar por dónde suele pasar
+//
+// Resguardos acordados para el trazado público:
+//   - solo coordenadas, sin horas ni velocidad (ver public-tracking.model)
+//   - nada del conductor ni de la empresa
+//   - el historial con horas de cada salida solo lo ve el municipio
+//     (GET /tracking/executions/:id/gps, con sesión)
+//   - los conductores están informados en la política de privacidad
+//
+// Los puntos se espacian (uno cada 25 m hoy, 40 m el habitual) para que
+// la respuesta sea liviana en un celular.
+
+const TODAY_TRAIL_MIN_M = 25
+const USUAL_TRAIL_MIN_M = 40
+// El habitual solo cambia cuando termina otra salida: 1 hora de caché
+const USUAL_TRAIL_TTL_SEC = 3600
+
+const ACTIVE_STATUS   = ['in_progress', 'paused']
+const FINISHED_STATUS = ['completed', 'with_issues']
+
+const toPairs = (points) => points.map(p => [p.lat, p.lng])
+
+const usualTrail = async (routeId) => {
+  return cache.remember(`public-route:usual:${routeId}`, USUAL_TRAIL_TTL_SEC, async () => {
+    const executionId = await publicModel.findLastCompletedExecution(routeId)
+    if (!executionId) return null
+    const points = await publicModel.findTrail(executionId)
+    return points.length >= 2 ? toPairs(simplifyTrack(points, USUAL_TRAIL_MIN_M)) : null
+  })
+}
+
+const getZoneRoute = async (zoneId, now = new Date()) => {
+  const zone = await publicModel.findZone(zoneId)
+  if (!zone) throw Object.assign(new Error('Barrio no encontrado'), { statusCode: 404 })
+
+  const today     = ymd(now)
+  const schedules = await scheduleModel.findValidForZone(zoneId, today)
+  const services  = scheduledServices(schedules, today)
+
+  const executions = await publicModel.findExecutionsForZone(
+    [...new Set(services.map(s => s.id))],
+    [...new Set(services.map(s => s.service_date))],
+    zoneId
+  )
+
+  const items = []
+  for (const s of services) {
+    const e = executions.find(x => x.schedule_id === s.id && toYmd(x.execution_date) === s.service_date)
+    const active = e && ACTIVE_STATUS.includes(e.status)
+
+    // Mismo criterio que getZoneStatus: el turno noche de ayer solo
+    // interesa si sigue en curso
+    if (s.service_date !== today && !active) continue
+
+    const progress = await publicModel.findRouteProgress(e ? e.id : null, s.collection_route_id)
+
+    let status = 'scheduled'
+    if (active) status = e.status === 'paused' ? 'paused' : 'on_the_way'
+    else if (e?.status === 'cancelled') status = 'cancelled'
+    else if (e && FINISHED_STATUS.includes(e.status)) status = 'finished'
+
+    let todayTrail = null
+    if (active) {
+      const points = await publicModel.findTrail(e.id)
+      todayTrail = points.length ? toPairs(simplifyTrack(points, TODAY_TRAIL_MIN_M)) : []
+    }
+
+    items.push({
+      waste_type:   s.waste_type,
+      shift:        s.shift,
+      shift_name:   SHIFT_NAMES[s.shift],
+      start_time:   hhmm(s.start_time),
+      end_time:     hhmm(s.end_time),
+      service_date: s.service_date,
+      status,
+      route_zones:  progress.map(z => ({
+        id:          z.id,
+        name:        z.name,
+        visit_order: z.visit_order,
+        visited:     Boolean(z.visited_at),
+        is_mine:     z.id === Number(zoneId)
+      })),
+      today_trail:  todayTrail,
+      usual_trail:  await usualTrail(s.collection_route_id)
+    })
+  }
+
+  return { zone, date: today, services: items }
+}
+
 module.exports = {
   getZoneStatus,
+  getZoneRoute,
+  usualTrail,
   estimateArrival,
   zonesBeforeIn,
   POSITION_MAX_AGE_MIN,
-  ETA_MAX_MIN
+  ETA_MAX_MIN,
+  TODAY_TRAIL_MIN_M,
+  USUAL_TRAIL_MIN_M
 }

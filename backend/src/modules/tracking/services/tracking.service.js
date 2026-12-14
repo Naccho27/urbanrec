@@ -15,6 +15,9 @@ const { haversineDistance } = require('../../../shared/utils/geo')
 const { EXECUTION_STATUS }  = require('../../../shared/utils/constants')
 const { ROLES }             = require('../../../shared/utils/roles')
 const pool                  = require('../../../config/db')
+const rooms                 = require('../../../socket/rooms')
+const cache                 = require('../../../shared/services/cache.service')
+const publicTracking        = require('./public-tracking.service')
 
 // ── Creación de ejecuciones ───────────────────────────────
 
@@ -496,6 +499,69 @@ const confirmZoneManually = async (executionId, zoneId, conductorId, notes = nul
   return trackingModel.findZoneVisits(executionId)
 }
 
+// ── Modo guía del conductor ───────────────────────────────
+// Lo que necesita el mapa del conductor para su salida: barrios en orden
+// con su contorno y si ya pasó por cada uno, y el recorrido habitual
+// (trazado de la última salida terminada) como línea guía. No calcula
+// giros calle por calle: para navegar con voz, el frontend ofrece abrir
+// Google Maps hacia el próximo barrio.
+const getGuide = async (executionId, requestingUser) => {
+  const execution = await trackingModel.findExecutionById(executionId)
+  if (!execution) {
+    throw Object.assign(new Error('Ejecución no encontrada'), { statusCode: 404 })
+  }
+  assertExecutionAccess(execution, requestingUser)
+
+  const zones = await trackingModel.findGuideZones(execution.collection_route_id, execution.id)
+
+  return {
+    execution_id:        execution.id,
+    collection_route_id: execution.collection_route_id,
+    status:              execution.status,
+    zones: zones.map(z => ({
+      id:          z.id,
+      name:        z.name,
+      visit_order: z.visit_order,
+      geojson:     typeof z.geojson === 'string' ? JSON.parse(z.geojson) : z.geojson,
+      center_lat:  Number(z.center_lat),
+      center_lng:  Number(z.center_lng),
+      visited_at:  z.visited_at
+    })),
+    usual_trail: await publicTracking.usualTrail(execution.collection_route_id)
+  }
+}
+
+// ── El recorrido cambió ───────────────────────────────────
+// Cuando el municipio cambia los barrios de un recorrido o su orden:
+//   - se olvidan los barrios guardados en memoria para la detección GPS
+//     (si no, la detección seguía con el orden viejo hasta 5 minutos)
+//   - se borra la caché pública del estado y del recorrido de los barrios
+//   - se avisa por Socket.IO (route:updated) al conductor de cada salida
+//     que todavía no terminó, para que su pantalla recargue el recorrido
+// Nunca corta la operación que la llama: si Socket.IO no está iniciado
+// (tests) o falla el aviso, el cambio igual quedó guardado.
+const notifyRouteChanged = async (routeId) => {
+  routeZonesCache.delete(Number(routeId))
+  routeZonesCache.delete(String(routeId))
+
+  await cache.invalidatePattern('public-tracking:*')
+  await cache.invalidatePattern('public-route:*')
+
+  const open = await trackingModel.findOpenExecutionsForRoute(routeId)
+  const payload = { collection_route_id: Number(routeId) }
+  for (const e of open) {
+    try {
+      if (e.conductor_id) {
+        rooms.emitToUser(e.conductor_id, 'route:updated', { ...payload, execution_id: e.id })
+      }
+      rooms.emitToExecution(e.id, 'route:updated', { ...payload, execution_id: e.id })
+    } catch {
+      // Socket.IO no inicializado
+    }
+  }
+  return open.length
+}
+
 module.exports = {
   createExecution,
   getExecutions,
@@ -506,5 +572,7 @@ module.exports = {
   pauseExecution,
   completeExecution,
   recordGpsPoint,
-  confirmZoneManually
+  confirmZoneManually,
+  getGuide,
+  notifyRouteChanged
 }

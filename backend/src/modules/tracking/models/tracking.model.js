@@ -301,6 +301,37 @@ const findPointSecondsBetween = async (executionId, from, to) => {
   return new Set(rows.map(r => Number(r.sec)))
 }
 
+// Barrios del recorrido con su contorno, en orden de visita, y la hora
+// en que esta salida pasó por cada uno. Lo usa el modo guía del conductor.
+const findGuideZones = async (routeId, executionId) => {
+  const [rows] = await pool.execute(
+    `SELECT
+       z.id, z.name, z.geojson, z.center_lat, z.center_lng, rz.visit_order,
+       (SELECT MIN(v.visited_at) FROM zone_visits v
+         WHERE v.execution_id = ? AND v.zone_id = z.id) AS visited_at
+     FROM route_zones rz
+     INNER JOIN zones z ON z.id = rz.zone_id AND z.is_active = TRUE
+     WHERE rz.collection_route_id = ?
+     ORDER BY rz.visit_order ASC, z.id ASC`,
+    [executionId, routeId]
+  )
+  return rows
+}
+
+// Salidas de un recorrido que todavía no terminaron (de ayer en adelante,
+// por el turno noche): son las que hay que avisar si el recorrido cambia
+const findOpenExecutionsForRoute = async (routeId) => {
+  const [rows] = await pool.execute(
+    `SELECT id, conductor_id, company_id, status
+     FROM route_executions
+     WHERE collection_route_id = ?
+     AND status IN ('pending', 'assigned', 'in_progress', 'paused')
+     AND execution_date >= CURDATE() - INTERVAL 1 DAY`,
+    [routeId]
+  )
+  return rows
+}
+
 module.exports = {
   findPointSecondsBetween,
   findExecutionBySchedule,
@@ -315,5 +346,7 @@ module.exports = {
   getGpsHistory,
   findZoneVisits,
   zoneAlreadyVisited,
-  saveZoneVisit
+  saveZoneVisit,
+  findGuideZones,
+  findOpenExecutionsForRoute
 }

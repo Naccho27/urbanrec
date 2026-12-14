@@ -80,6 +80,12 @@ const getZoneVisits = async (req, res) => {
   return ok(res, { visits, total: visits.length })
 }
 
+// Modo guía del conductor: barrios con contorno y recorrido habitual
+const getGuide = async (req, res) => {
+  const guide = await trackingService.getGuide(req.params.id, req.user)
+  return ok(res, guide)
+}
+
 const confirmZone = async (req, res) => {
   const { zone_id, notes } = req.body
   const visits = await trackingService.confirmZoneManually(
@@ -109,6 +115,7 @@ module.exports = {
   recordGps,
   getGpsHistory,
   getZoneVisits,
+  getGuide,
   confirmZone,
   syncOfflineData
 }

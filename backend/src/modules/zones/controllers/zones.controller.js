@@ -13,6 +13,12 @@ const getAll = async (req, res) => {
   return ok(res, { zones, total: zones.length })
 }
 
+// Mapa público: zonas activas sin datos internos
+const getAllPublic = async (req, res) => {
+  const zones = await zonesService.getAllPublic()
+  return ok(res, { zones, total: zones.length })
+}
+
 const getById = async (req, res) => {
   const zone = await zonesService.getById(req.params.id)
   return ok(res, { zone })
@@ -24,7 +30,12 @@ const findByAddress = async (req, res) => {
     return ok(res, { zones: [], coords: null }, 'Dirección requerida')
   }
   const result = await zonesService.findByAddress(address)
-  return ok(res, result)
+  const message = !result.zone
+    ? 'La dirección está fuera del área de servicio'
+    : result.approximate
+      ? 'No encontramos el barrio exacto; este es el más cercano'
+      : undefined
+  return ok(res, result, message)
 }
 
 const create = async (req, res) => {
@@ -42,4 +53,4 @@ const remove = async (req, res) => {
   return ok(res, null, result.message)
 }
 
-module.exports = { getAll, getById, findByAddress, create, update, remove }
+module.exports = { getAll, getAllPublic, getById, findByAddress, create, update, remove }

@@ -64,6 +64,11 @@ const updateZoneRules = [
       if (value && (!value.type || !value.coordinates)) {
         throw new Error('GeoJSON inválido')
       }
+      // Igual que al crear: un barrio es un área (antes al editar se
+      // aceptaba cualquier tipo y el centroide salía mal)
+      if (value && !['Polygon', 'MultiPolygon'].includes(value.type)) {
+        throw new Error('El GeoJSON debe ser un Polygon o MultiPolygon')
+      }
       return true
     }),
 
@@ -85,6 +90,7 @@ const addressQueryRules = [
   query('address')
     .trim()
     .notEmpty().withMessage('La dirección es requerida')
+    .isLength({ min: 3, max: 150 }).withMessage('La dirección debe tener entre 3 y 150 caracteres')
 ]
 
 module.exports = {

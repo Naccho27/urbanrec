@@ -29,6 +29,7 @@ router.use('/export',            require('../modules/analytics/routes/export.rou
 // frenar bots y scraping sin afectar a un ciudadano que navega normal
 router.use('/public',            publicLimiter)
 router.use('/public/alerts',     require('./public/alerts.routes'))
+router.use('/public/zones',      require('./public/zones.routes'))
 router.use('/public/schedules',  require('./public/schedules.routes'))
 router.use('/public/push',       require('./public/push.routes'))
 router.use('/public/tracking',   require('./public/tracking.routes'))

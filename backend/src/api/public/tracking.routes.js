@@ -35,4 +35,24 @@ router.get('/',
   })
 )
 
+// GET /api/v1/public/tracking/route?zone_id=5
+// Sin autenticación: el recorrido del camión que pasa por el barrio.
+// Barrios en orden (cuáles ya se hicieron), trazado de hoy calle por
+// calle mientras el recorrido está activo y el recorrido habitual
+// punteado. Solo coordenadas: sin horas, velocidad ni conductor (ver
+// public-tracking.service). Misma caché de 15 s que el estado; el
+// habitual se guarda 1 hora aparte.
+router.get('/route',
+  zoneQueryRules,
+  validate,
+  asyncWrapper(async (req, res) => {
+    const route = await cache.remember(
+      `public-route:${req.query.zone_id}`,
+      STATUS_TTL_SEC,
+      () => publicTracking.getZoneRoute(req.query.zone_id)
+    )
+    return ok(res, route)
+  })
+)
+
 module.exports = router

@@ -101,6 +101,15 @@ router.get('/executions/:id/zones',
   asyncWrapper(controller.getZoneVisits)
 )
 
+// GET /api/v1/tracking/executions/:id/guide — modo guía del conductor:
+// barrios en orden con su contorno y el recorrido habitual como línea guía
+router.get('/executions/:id/guide',
+  checkRole(ROLES.ADMIN, ROLES.MUNICIPAL, ROLES.OPERATOR_COMPANY, ROLES.CONDUCTOR),
+  idParamRules,
+  validate,
+  asyncWrapper(controller.getGuide)
+)
+
 // POST /api/v1/tracking/executions/:id/zones/confirm — manual
 router.post('/executions/:id/zones/confirm',
   checkRole(ROLES.CONDUCTOR),

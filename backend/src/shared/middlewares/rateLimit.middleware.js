@@ -93,4 +93,16 @@ const publicLimiter = rateLimit({
   message:         message('Demasiadas solicitudes. Intente nuevamente en un momento.')
 })
 
-module.exports = { generalLimiter, loginLimiter, loginIpLimiter, authLimiter, publicLimiter, sessionUserId }
+// Búsqueda de direcciones: cada una puede terminar en una consulta a
+// Nominatim, que admite 1 por segundo para todo el servidor. Un vecino
+// busca su dirección una o dos veces; 10 por minuto por IP alcanza y
+// evita que una sola IP acapare los turnos.
+const addressSearchLimiter = rateLimit({
+  windowMs:        1 * 60 * 1000,
+  limit:           10,
+  standardHeaders: true,
+  legacyHeaders:   false,
+  message:         message('Demasiadas búsquedas de direcciones. Intente nuevamente en un minuto.')
+})
+
+module.exports = { generalLimiter, loginLimiter, loginIpLimiter, authLimiter, publicLimiter, addressSearchLimiter, sessionUserId }

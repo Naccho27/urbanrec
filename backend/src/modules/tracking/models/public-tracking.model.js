@@ -95,10 +95,49 @@ const findExecutionContext = async (executionId) => {
   return rows[0] || null
 }
 
+// ── Trazados para el mapa del vecino ─────────────────────
+// Solo coordenadas: sin hora, velocidad, rumbo ni conductor. Con la hora
+// de cada punto se podría calcular a qué velocidad iba el camión, y eso
+// es información del trabajo del conductor que no corresponde mostrar.
+// Se descartan los puntos con mala precisión (más de 50 m), que hacen
+// zigzag en el mapa.
+const TRAIL_MAX_ACCURACY_M = 50
+
+const findTrail = async (executionId) => {
+  const [rows] = await pool.execute(
+    `SELECT latitude AS lat, longitude AS lng
+     FROM gps_tracking
+     WHERE execution_id = ?
+     AND (accuracy_meters IS NULL OR accuracy_meters <= ?)
+     ORDER BY recorded_at ASC, id ASC`,
+    [executionId, TRAIL_MAX_ACCURACY_M]
+  )
+  return rows.map(r => ({ lat: Number(r.lat), lng: Number(r.lng) }))
+}
+
+// Última salida terminada del recorrido que pasó por algún barrio: su
+// trazado es el "recorrido habitual" que se dibuja punteado
+const findLastCompletedExecution = async (routeId) => {
+  const [rows] = await pool.execute(
+    `SELECT id
+     FROM route_executions
+     WHERE collection_route_id = ?
+     AND status IN ('completed', 'with_issues')
+     AND zones_visited > 0
+     ORDER BY execution_date DESC, completed_at DESC
+     LIMIT 1`,
+    [routeId]
+  )
+  return rows[0]?.id || null
+}
+
 module.exports = {
   findZone,
   findExecutionsForZone,
   findRouteProgress,
   historicalMinutesPerZone,
-  findExecutionContext
+  findExecutionContext,
+  findTrail,
+  findLastCompletedExecution,
+  TRAIL_MAX_ACCURACY_M
 }

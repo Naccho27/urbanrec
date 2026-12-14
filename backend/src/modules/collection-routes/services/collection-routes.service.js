@@ -115,6 +115,13 @@ const update = async (id, data, requestingUser) => {
       throw err
     }
     await routeModel.setZones(id, data.zone_ids)
+
+    // Cambiaron los barrios o su orden: el conductor que tiene una salida
+    // abierta de este recorrido recibe route:updated y la detección GPS
+    // toma el orden nuevo en el momento (ver tracking.service).
+    // require acá: tracking.service carga muchos módulos y solo hace
+    // falta en este caso
+    await require('../../tracking/services/tracking.service').notifyRouteChanged(id)
   }
 
   await invalidatePublicSchedules()

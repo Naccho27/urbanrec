@@ -6,43 +6,39 @@ const validate      = require('../../../shared/middlewares/validate.middleware')
 const { verifyJWT } = require('../../auth/middlewares/auth.middleware')
 const { checkRole } = require('../../users/middlewares/roles.middleware')
 const { ROLES }     = require('../../../shared/utils/roles')
-const { publicLimiter } = require('../../../shared/middlewares/rateLimit.middleware')
 
 const controller = require('../controllers/zones.controller')
 const {
   createZoneRules,
   updateZoneRules,
-  idParamRules,
-  addressQueryRules
+  idParamRules
 } = require('../validators/zones.validator')
 
 const router = Router()
 
-// ── Rutas públicas — sin autenticación ───────────────────
+// Las consultas públicas (mapa del vecino y búsqueda por dirección)
+// están en api/public/zones.routes.js: devuelven solo zonas activas y
+// sin datos internos. Estas rutas son las del panel.
 
-// GET /api/v1/zones — mapa público para ciudadanos
+// ── Rutas privadas — requieren JWT ────────────────────────
+
+// GET /api/v1/zones — listado completo para el panel (incluye inactivas
+// con ?is_active=false). El operador de la empresa lo ve para entender
+// sus recorridos, pero no edita.
 router.get('/',
-  publicLimiter,
+  verifyJWT,
+  checkRole(ROLES.ADMIN, ROLES.MUNICIPAL, ROLES.OPERATOR_COMPANY),
   asyncWrapper(controller.getAll)
 )
 
-// GET /api/v1/zones/search?address=... — búsqueda por dirección
-router.get('/search',
-  publicLimiter,
-  addressQueryRules,
-  validate,
-  asyncWrapper(controller.findByAddress)
-)
-
-// GET /api/v1/zones/:id — detalle de una zona
+// GET /api/v1/zones/:id — detalle de una zona para el panel
 router.get('/:id',
-  publicLimiter,
+  verifyJWT,
+  checkRole(ROLES.ADMIN, ROLES.MUNICIPAL, ROLES.OPERATOR_COMPANY),
   idParamRules,
   validate,
   asyncWrapper(controller.getById)
 )
-
-// ── Rutas privadas — requieren JWT ────────────────────────
 
 // POST /api/v1/zones — admin y municipal crean zonas
 router.post('/',
