@@ -13,6 +13,8 @@ const {
   gpsPointRules,
   confirmZoneRules,
   syncQueueRules,
+  pauseRules,
+  updatePauseRules,
   idParamRules
 } = require('../validators/tracking.validator')
 
@@ -57,12 +59,41 @@ router.patch('/executions/:id/start',
   asyncWrapper(controller.startExecution)
 )
 
-// PATCH /api/v1/tracking/executions/:id/pause
+// PATCH /api/v1/tracking/executions/:id/pause — pausa con motivo
+// body: { reason: 'unloading'|'fuel'|'rest'|'traffic'|'return_to_base'|'other', note? }
 router.patch('/executions/:id/pause',
   checkRole(ROLES.CONDUCTOR),
   idParamRules,
+  pauseRules,
   validate,
   asyncWrapper(controller.pauseExecution)
+)
+
+// PATCH /api/v1/tracking/executions/:id/pause/current — cambiar el
+// motivo o sumar el detalle de la pausa en curso. body: { reason?, note? }
+router.patch('/executions/:id/pause/current',
+  checkRole(ROLES.CONDUCTOR),
+  idParamRules,
+  updatePauseRules,
+  validate,
+  asyncWrapper(controller.updateCurrentPause)
+)
+
+// PATCH /api/v1/tracking/executions/:id/resume — reanudar (antes una
+// salida pausada no se podía reanudar)
+router.patch('/executions/:id/resume',
+  checkRole(ROLES.CONDUCTOR),
+  idParamRules,
+  validate,
+  asyncWrapper(controller.resumeExecution)
+)
+
+// GET /api/v1/tracking/executions/:id/pauses — pausas de la salida
+router.get('/executions/:id/pauses',
+  checkRole(ROLES.ADMIN, ROLES.MUNICIPAL, ROLES.OPERATOR_COMPANY, ROLES.CONDUCTOR),
+  idParamRules,
+  validate,
+  asyncWrapper(controller.getPauses)
 )
 
 // PATCH /api/v1/tracking/executions/:id/complete

@@ -166,14 +166,22 @@ const checkDelayed = async () => {
 // ═════════════════════════════════════════════════════════
 // Solo recorridos 'in_progress': si está en pausa, que el camión no se
 // mueva es lo esperable. Si todavía no mandó ningún punto, se toma la
-// hora de inicio como última señal.
+// hora de inicio como última señal. Al reanudar una pausa larga, el
+// silencio se cuenta desde que reanudó (antes avisaba apenas reanudaba,
+// porque el último punto era de antes de la pausa).
 const checkGpsInactivity = async () => {
   const maxSilence = await getSetting('inactivity_alert_min')
 
   const [rows] = await pool.execute(
     `SELECT re.id, re.company_id, cr.name AS route_name, u.name AS conductor_name,
-            COALESCE(MAX(g.recorded_at), re.started_at) AS last_signal,
-            TIMESTAMPDIFF(MINUTE, COALESCE(MAX(g.recorded_at), re.started_at), NOW()) AS silent_min
+            GREATEST(
+              COALESCE(MAX(g.recorded_at), re.started_at),
+              COALESCE((SELECT MAX(p.resumed_at) FROM execution_pauses p WHERE p.execution_id = re.id), re.started_at)
+            ) AS last_signal,
+            TIMESTAMPDIFF(MINUTE, GREATEST(
+              COALESCE(MAX(g.recorded_at), re.started_at),
+              COALESCE((SELECT MAX(p.resumed_at) FROM execution_pauses p WHERE p.execution_id = re.id), re.started_at)
+            ), NOW()) AS silent_min
      FROM route_executions re
      INNER JOIN collection_routes cr ON cr.id = re.collection_route_id
      LEFT JOIN users u               ON u.id = re.conductor_id

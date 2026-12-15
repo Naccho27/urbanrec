@@ -1,7 +1,7 @@
 'use strict'
 
 const { body, param, query } = require('express-validator')
-const { EXECUTION_STATUS }   = require('../../../shared/utils/constants')
+const { EXECUTION_STATUS, PAUSE_REASONS } = require('../../../shared/utils/constants')
 
 const createExecutionRules = [
   body('schedule_id')
@@ -73,6 +73,38 @@ const syncQueueRules = [
     .isArray({ max: 100 }).withMessage('Máximo 100 confirmaciones por envío')
 ]
 
+// Pausar: el motivo es obligatorio (un toque); el detalle, opcional
+const pauseRules = [
+  body('reason')
+    .notEmpty().withMessage('El motivo de la pausa es requerido')
+    .isIn(Object.values(PAUSE_REASONS))
+    .withMessage(`Motivo inválido. Debe ser: ${Object.values(PAUSE_REASONS).join(', ')}`),
+  body('note')
+    .optional({ values: 'null' })
+    .isString().withMessage('El detalle debe ser texto')
+    .trim()
+    .isLength({ max: 500 }).withMessage('Máximo 500 caracteres')
+]
+
+// Cambiar el motivo o sumar el detalle de la pausa en curso
+const updatePauseRules = [
+  body('reason')
+    .optional()
+    .isIn(Object.values(PAUSE_REASONS))
+    .withMessage(`Motivo inválido. Debe ser: ${Object.values(PAUSE_REASONS).join(', ')}`),
+  body('note')
+    .optional({ values: 'null' })
+    .isString().withMessage('El detalle debe ser texto')
+    .trim()
+    .isLength({ max: 500 }).withMessage('Máximo 500 caracteres'),
+  body().custom(b => {
+    if (b.reason === undefined && b.note === undefined) {
+      throw new Error('Indique el motivo o el detalle')
+    }
+    return true
+  })
+]
+
 const idParamRules = [
   param('id').isInt({ min: 1 }).withMessage('ID inválido')
 ]
@@ -82,5 +114,7 @@ module.exports = {
   gpsPointRules,
   confirmZoneRules,
   syncQueueRules,
+  pauseRules,
+  updatePauseRules,
   idParamRules
 }

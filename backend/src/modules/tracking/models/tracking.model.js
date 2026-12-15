@@ -172,23 +172,25 @@ const updateExecutionStatus = async (id, status, extraFields = {}) => {
 // ── GPS Tracking ─────────────────────────────────────────
 
 // Guarda un punto GPS individual
+// pause_id: la pausa en curso si el punto se tomó en pausa (migración 026)
 const saveGpsPoint = async ({
-  execution_id, conductor_id, latitude, longitude,
+  execution_id, pause_id, conductor_id, latitude, longitude,
   accuracy_meters, speed_kmh, heading, recorded_at, is_offline_sync
 }) => {
   const [result] = await pool.execute(
     `INSERT INTO gps_tracking
-      (execution_id, conductor_id, latitude, longitude,
+      (execution_id, pause_id, conductor_id, latitude, longitude,
        accuracy_meters, speed_kmh, heading, recorded_at, is_offline_sync)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       execution_id,
+      pause_id        ?? null,
       conductor_id,
       latitude,
       longitude,
-      accuracy_meters || null,
-      speed_kmh       || null,
-      heading         || null,
+      accuracy_meters ?? null,   // ?? y no ||: una velocidad o precisión 0 es un dato válido
+      speed_kmh       ?? null,
+      heading         ?? null,
       recorded_at     || new Date(),
       is_offline_sync || false
     ]
@@ -202,6 +204,7 @@ const saveGpsPointsBatch = async (points) => {
 
   const values = points.map(p => [
     p.execution_id,
+    p.pause_id ?? null,
     p.conductor_id,
     p.latitude,
     p.longitude,
@@ -214,7 +217,7 @@ const saveGpsPointsBatch = async (points) => {
 
   const [result] = await pool.query(
     `INSERT INTO gps_tracking
-      (execution_id, conductor_id, latitude, longitude,
+      (execution_id, pause_id, conductor_id, latitude, longitude,
        accuracy_meters, speed_kmh, heading, recorded_at, is_offline_sync)
      VALUES ?`,
     [values]
@@ -238,10 +241,12 @@ const getLastGpsPoint = async (executionId) => {
 // Historial GPS completo de una ejecución — para dibujar el trazado real
 const getGpsHistory = async (executionId) => {
   const [rows] = await pool.execute(
-    `SELECT latitude, longitude, speed_kmh, heading, recorded_at, is_offline_sync
-     FROM gps_tracking
-     WHERE execution_id = ?
-     ORDER BY recorded_at ASC`,
+    `SELECT g.latitude, g.longitude, g.speed_kmh, g.heading, g.recorded_at,
+            g.is_offline_sync, g.pause_id, p.reason AS pause_reason
+     FROM gps_tracking g
+     LEFT JOIN execution_pauses p ON p.id = g.pause_id
+     WHERE g.execution_id = ?
+     ORDER BY g.recorded_at ASC`,
     [executionId]
   )
   return rows
@@ -332,6 +337,62 @@ const findOpenExecutionsForRoute = async (routeId) => {
   return rows
 }
 
+// ── Pausas (execution_pauses) ─────────────────────────────
+// Reciben la conexión para poder usarse dentro de una transacción.
+
+// Pausa abierta de una salida (la que todavía no se reanudó)
+const findOpenPause = async (db, executionId, { lock = false } = {}) => {
+  const [rows] = await db.execute(
+    `SELECT id, execution_id, reason, note, paused_at
+     FROM execution_pauses
+     WHERE execution_id = ? AND resumed_at IS NULL
+     ORDER BY paused_at DESC, id DESC
+     LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
+    [executionId]
+  )
+  return rows[0] || null
+}
+
+const createPause = async (db, { executionId, conductorId, reason, note, pausedAt }) => {
+  const [result] = await db.execute(
+    `INSERT INTO execution_pauses (execution_id, conductor_id, reason, note, paused_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [executionId, conductorId, reason, note ?? null, pausedAt]
+  )
+  return result.insertId
+}
+
+const closePause = async (db, pauseId, resumedAt) => {
+  await db.execute(
+    'UPDATE execution_pauses SET resumed_at = ? WHERE id = ? AND resumed_at IS NULL',
+    [resumedAt, pauseId]
+  )
+}
+
+const updatePause = async (db, pauseId, { reason, note }) => {
+  const sets   = []
+  const params = []
+  if (reason !== undefined) { sets.push('reason = ?'); params.push(reason) }
+  if (note   !== undefined) { sets.push('note = ?');   params.push(note || null) }
+  if (!sets.length) return
+  params.push(pauseId)
+  await db.execute(`UPDATE execution_pauses SET ${sets.join(', ')} WHERE id = ?`, params)
+}
+
+// Todas las pausas de una salida, con su duración en minutos
+// (la abierta cuenta hasta ahora)
+const findPauses = async (executionId) => {
+  const [rows] = await pool.execute(
+    `SELECT id, reason, note, paused_at, resumed_at,
+            TIMESTAMPDIFF(MINUTE, paused_at, COALESCE(resumed_at, NOW())) AS duration_min
+     FROM execution_pauses
+     WHERE execution_id = ?
+     ORDER BY paused_at ASC, id ASC`,
+    [executionId]
+  )
+  return rows
+}
+
 module.exports = {
   findPointSecondsBetween,
   findExecutionBySchedule,
@@ -348,5 +409,10 @@ module.exports = {
   zoneAlreadyVisited,
   saveZoneVisit,
   findGuideZones,
-  findOpenExecutionsForRoute
+  findOpenExecutionsForRoute,
+  findOpenPause,
+  createPause,
+  closePause,
+  updatePause,
+  findPauses
 }

@@ -32,6 +32,7 @@ const findExecutionsForZone = async (scheduleIds, dates, zoneId) => {
      LEFT JOIN gps_tracking g ON g.id = (
        SELECT g2.id FROM gps_tracking g2
        WHERE g2.execution_id = e.id
+       AND g2.pause_id IS NULL          -- en pausa no se muestra dónde está
        ORDER BY g2.recorded_at DESC LIMIT 1
      )
      WHERE e.schedule_id IN (?) AND e.execution_date IN (?)`,
@@ -100,7 +101,8 @@ const findExecutionContext = async (executionId) => {
 // de cada punto se podría calcular a qué velocidad iba el camión, y eso
 // es información del trabajo del conductor que no corresponde mostrar.
 // Se descartan los puntos con mala precisión (más de 50 m), que hacen
-// zigzag en el mapa.
+// zigzag en el mapa, y los tomados durante una pausa (un descanso o la
+// ida a descargar no son parte del recorrido que ve el vecino).
 const TRAIL_MAX_ACCURACY_M = 50
 
 const findTrail = async (executionId) => {
@@ -108,6 +110,7 @@ const findTrail = async (executionId) => {
     `SELECT latitude AS lat, longitude AS lng
      FROM gps_tracking
      WHERE execution_id = ?
+     AND pause_id IS NULL
      AND (accuracy_meters IS NULL OR accuracy_meters <= ?)
      ORDER BY recorded_at ASC, id ASC`,
     [executionId, TRAIL_MAX_ACCURACY_M]

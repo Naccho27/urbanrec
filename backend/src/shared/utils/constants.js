@@ -23,6 +23,16 @@ const INCIDENT_TYPES = Object.freeze({
   OTHER:             'other'
 })
 
+// Motivos de pausa (tabla execution_pauses, migración 025)
+const PAUSE_REASONS = Object.freeze({
+  UNLOADING:      'unloading',
+  FUEL:           'fuel',
+  REST:           'rest',
+  TRAFFIC:        'traffic',
+  RETURN_TO_BASE: 'return_to_base',
+  OTHER:          'other'
+})
+
 const INCIDENT_STATUS = Object.freeze({
   OPEN:       'open',
   REVIEWING:  'reviewing',
@@ -93,6 +103,7 @@ module.exports = {
   EXECUTION_STATUS,
   INCIDENT_TYPES,
   INCIDENT_STATUS,
+  PAUSE_REASONS,
   SHIFT,
   NOTIFICATION_CHANNELS,
   NOTIFICATION_TYPES,

@@ -47,9 +47,30 @@ const startExecution = async (req, res) => {
 const pauseExecution = async (req, res) => {
   const execution = await trackingService.pauseExecution(
     req.params.id,
-    req.user.id
+    req.user.id,
+    { reason: req.body.reason, note: req.body.note }
   )
   return ok(res, { execution }, 'Recorrido pausado')
+}
+
+// Cambiar el motivo o sumar el detalle de la pausa en curso
+const updateCurrentPause = async (req, res) => {
+  const pause = await trackingService.updateCurrentPause(
+    req.params.id,
+    req.user.id,
+    { reason: req.body.reason, note: req.body.note }
+  )
+  return ok(res, { pause }, 'Pausa actualizada')
+}
+
+const resumeExecution = async (req, res) => {
+  const execution = await trackingService.resumeExecution(req.params.id, req.user.id)
+  return ok(res, { execution }, 'Recorrido reanudado')
+}
+
+const getPauses = async (req, res) => {
+  const pauses = await trackingService.getPauses(req.params.id, req.user)
+  return ok(res, { pauses, total: pauses.length })
 }
 
 const completeExecution = async (req, res) => {
@@ -111,6 +132,9 @@ module.exports = {
   createExecution,
   startExecution,
   pauseExecution,
+  updateCurrentPause,
+  resumeExecution,
+  getPauses,
   completeExecution,
   recordGps,
   getGpsHistory,

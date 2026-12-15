@@ -247,24 +247,106 @@ const startExecution = async (executionId, conductorId) => {
   return trackingModel.findExecutionById(executionId)
 }
 
-// El conductor pausa el recorrido
-const pauseExecution = async (executionId, conductorId) => {
+// ── Pausas ───────────────────────────────────────────────
+// Cada pausa queda registrada en execution_pauses con su motivo (un
+// toque) y un detalle opcional, que el conductor escribe con el camión
+// detenido. Antes solo se guardaba la hora de la última pausa y una
+// salida pausada no se podía reanudar.
+
+const assertOwnExecution = async (executionId, conductorId) => {
   const execution = await trackingModel.findExecutionById(executionId)
-  if (!execution || execution.conductor_id !== conductorId) {
+  if (!execution) {
+    throw Object.assign(new Error('Ejecución no encontrada'), { statusCode: 404 })
+  }
+  if (execution.conductor_id !== conductorId) {
     throw Object.assign(new Error('Sin acceso'), { statusCode: 403 })
   }
-  if (execution.status !== EXECUTION_STATUS.IN_PROGRESS) {
-    throw Object.assign(new Error('Solo se puede pausar un recorrido en curso'), { statusCode: 400 })
-  }
+  return execution
+}
 
-  await trackingModel.updateExecutionStatus(
-    executionId,
-    EXECUTION_STATUS.PAUSED,
-    { paused_at: new Date() }
-  )
+// Corre fn dentro de una transacción con la salida bloqueada: dos toques
+// seguidos (o un reintento sin señal) no abren dos pausas
+const inExecutionTransaction = async (executionId, fn) => {
+  const conn = await pool.getConnection()
+  try {
+    await conn.beginTransaction()
+    const [rows] = await conn.execute(
+      'SELECT id, status FROM route_executions WHERE id = ? FOR UPDATE',
+      [executionId]
+    )
+    const result = await fn(conn, rows[0])
+    await conn.commit()
+    return result
+  } catch (err) {
+    await conn.rollback()
+    throw err
+  } finally {
+    conn.release()
+  }
+}
+
+// El conductor pausa el recorrido, con un motivo
+const pauseExecution = async (executionId, conductorId, { reason, note } = {}) => {
+  const execution = await assertOwnExecution(executionId, conductorId)
+
+  await inExecutionTransaction(executionId, async (conn, locked) => {
+    if (locked.status !== EXECUTION_STATUS.IN_PROGRESS) {
+      throw Object.assign(new Error('Solo se puede pausar un recorrido en curso'), { statusCode: 400 })
+    }
+    const now = new Date()
+    await trackingModel.createPause(conn, { executionId, conductorId, reason, note, pausedAt: now })
+    await conn.execute(
+      'UPDATE route_executions SET status = ?, paused_at = ? WHERE id = ?',
+      [EXECUTION_STATUS.PAUSED, now, executionId]
+    )
+  })
 
   socketService.emitExecutionStatus(executionId, execution.company_id, EXECUTION_STATUS.PAUSED)
   return trackingModel.findExecutionById(executionId)
+}
+
+// Cambiar el motivo o sumar el detalle de la pausa en curso
+const updateCurrentPause = async (executionId, conductorId, { reason, note } = {}) => {
+  await assertOwnExecution(executionId, conductorId)
+
+  return inExecutionTransaction(executionId, async (conn) => {
+    const pause = await trackingModel.findOpenPause(conn, executionId, { lock: true })
+    if (!pause) {
+      throw Object.assign(new Error('El recorrido no está en pausa'), { statusCode: 400 })
+    }
+    await trackingModel.updatePause(conn, pause.id, { reason, note })
+    return { ...pause, ...(reason !== undefined && { reason }), ...(note !== undefined && { note: note || null }) }
+  })
+}
+
+// El conductor reanuda: se cierra la pausa y la salida vuelve a "en curso"
+const resumeExecution = async (executionId, conductorId) => {
+  const execution = await assertOwnExecution(executionId, conductorId)
+
+  await inExecutionTransaction(executionId, async (conn, locked) => {
+    if (locked.status !== EXECUTION_STATUS.PAUSED) {
+      throw Object.assign(new Error('El recorrido no está en pausa'), { statusCode: 400 })
+    }
+    const pause = await trackingModel.findOpenPause(conn, executionId, { lock: true })
+    if (pause) await trackingModel.closePause(conn, pause.id, new Date())
+    await conn.execute(
+      'UPDATE route_executions SET status = ? WHERE id = ?',
+      [EXECUTION_STATUS.IN_PROGRESS, executionId]
+    )
+  })
+
+  socketService.emitExecutionStatus(executionId, execution.company_id, EXECUTION_STATUS.IN_PROGRESS)
+  return trackingModel.findExecutionById(executionId)
+}
+
+// Pausas de una salida (municipio, empresa y el propio conductor)
+const getPauses = async (executionId, requestingUser) => {
+  const execution = await trackingModel.findExecutionById(executionId)
+  if (!execution) {
+    throw Object.assign(new Error('Ejecución no encontrada'), { statusCode: 404 })
+  }
+  assertExecutionAccess(execution, requestingUser)
+  return trackingModel.findPauses(executionId)
 }
 
 // El conductor finaliza el recorrido
@@ -288,8 +370,16 @@ const completeExecution = async (executionId, conductorId, notes = null) => {
     ? EXECUTION_STATUS.WITH_ISSUES
     : EXECUTION_STATUS.COMPLETED
 
+  const completedAt = new Date()
+
+  // Si termina estando en pausa, la pausa cierra a la misma hora
+  if (execution.status === EXECUTION_STATUS.PAUSED) {
+    const open = await trackingModel.findOpenPause(pool, executionId)
+    if (open) await trackingModel.closePause(pool, open.id, completedAt)
+  }
+
   await trackingModel.updateExecutionStatus(executionId, finalStatus, {
-    completed_at: new Date(),
+    completed_at: completedAt,
     notes:        notes || null
   })
 
@@ -315,12 +405,20 @@ const recordGpsPoint = async (data, conductorId) => {
   if (!execution || execution.conductor_id !== conductorId) {
     throw Object.assign(new Error('Sin acceso'), { statusCode: 403 })
   }
-  if (execution.status !== EXECUTION_STATUS.IN_PROGRESS) {
+  const paused = execution.status === EXECUTION_STATUS.PAUSED
+  if (execution.status !== EXECUTION_STATUS.IN_PROGRESS && !paused) {
     throw Object.assign(new Error('El recorrido no está en curso'), { statusCode: 400 })
   }
 
+  // En pausa el punto se guarda igual, marcado con la pausa: el municipio
+  // y la empresa pueden reconstruir por dónde anduvo el camión (por
+  // ejemplo, la ida a descargar). No cuenta para los barrios ni se
+  // muestra al vecino. Antes se rechazaba y ese tramo se perdía.
+  const pause = paused ? await trackingModel.findOpenPause(pool, execution_id) : null
+
   await trackingModel.saveGpsPoint({
     execution_id,
+    pause_id:     pause?.id ?? null,
     conductor_id: conductorId,
     latitude,
     longitude,
@@ -331,12 +429,15 @@ const recordGpsPoint = async (data, conductorId) => {
     is_offline_sync: false
   })
 
-  // Emitir posición en tiempo real
+  // Emitir posición en tiempo real (municipio y empresa)
   socketService.emitGpsUpdate(execution_id, execution.company_id, {
     latitude, longitude, speed_kmh, heading,
     conductor_id: conductorId,
+    paused,
     timestamp:    new Date()
   })
+
+  if (paused) return { saved: true, paused: true }
 
   // Posición para el mapa público de los barrios del recorrido (sin
   // conductor ni velocidad). Sin await: no demora la respuesta al conductor
@@ -403,6 +504,7 @@ const evaluateZoneProximity = async (executionId, conductorId, lat, lng, knownEx
           `SELECT COUNT(*) AS total
            FROM gps_tracking
            WHERE execution_id = ?
+           AND pause_id IS NULL
            AND recorded_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)
            AND (6371000 * ACOS(
              LEAST(1, GREATEST(-1,
@@ -570,6 +672,9 @@ module.exports = {
   getZoneVisits,
   startExecution,
   pauseExecution,
+  updateCurrentPause,
+  resumeExecution,
+  getPauses,
   completeExecution,
   recordGpsPoint,
   confirmZoneManually,

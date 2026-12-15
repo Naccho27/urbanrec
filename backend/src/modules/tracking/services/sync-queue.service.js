@@ -179,6 +179,17 @@ const processSyncQueue = async (data, conductorId) => {
     results.gps_duplicated = valid.length - newPoints.length
   }
 
+  // Puntos tomados durante una pausa: se guardan marcados con esa pausa y
+  // no cuentan para detectar barrios (igual que en línea)
+  const pauses = valid.length ? await trackingModel.findPauses(execution_id) : []
+  const pauseAt = (date) => {
+    const t = date.getTime()
+    const p = pauses.find(x => new Date(x.paused_at).getTime() <= t &&
+      (x.resumed_at === null || t < new Date(x.resumed_at).getTime()))
+    return p ? p.id : null
+  }
+  for (const p of valid) p.pause_id = pauseAt(p.recorded_at)
+
   if (newPoints.length) {
     try {
       results.gps_saved = await trackingModel.saveGpsPointsBatch(newPoints.map(p => ({
@@ -204,7 +215,7 @@ const processSyncQueue = async (data, conductorId) => {
     // Se usan todos los puntos válidos del lote (también los repetidos):
     // si el primer intento guardó los puntos pero se cortó antes de
     // detectar las visitas, el reintento las detecta igual
-    const detected = detectVisits(valid, pending, {
+    const detected = detectVisits(valid.filter(p => !p.pause_id), pending, {
       radiusMeters,
       pointsNeeded: Math.ceil(confirmSec / intervalSec),
       windowSec:    confirmSec + intervalSec
